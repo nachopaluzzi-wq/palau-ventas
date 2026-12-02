@@ -130,6 +130,53 @@ button{cursor:pointer}
   stabilize();
 })();
 </script>
+<style id="sa-payroll-clarity-20261202">
+body.audit-ui-v5 .sa-v5-row-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:9px 0 10px}
+body.audit-ui-v5 .sa-v5-row-metric{background:#f4f8fd;border:1px solid #d6e2ef;border-radius:9px;padding:7px 6px;text-align:center;min-width:0}
+body.audit-ui-v5 .sa-v5-row-metric small{display:block;color:#71839a;font-size:9px;line-height:1.1;text-transform:uppercase;letter-spacing:.03em}
+body.audit-ui-v5 .sa-v5-row-metric b{display:block;color:#173b6d;font-size:13px;line-height:1.2;margin-top:3px;white-space:nowrap}
+body.audit-ui-v5 .sa-v5-amount{display:block;color:#173b6d;font-size:11px;font-weight:800;margin-top:4px}
+@media(max-width:760px){body.audit-ui-v5 .sa-v5-row-metrics{gap:5px;margin:9px 0 10px}body.audit-ui-v5 .sa-v5-row-metric{padding:7px 3px}body.audit-ui-v5 .sa-v5-row-metric b{font-size:12px}}
+</style>
+<script id="sa-payroll-clarity-20261202-script">
+(function(){
+ function mins(v){
+  var n=Math.max(0,Math.round(Number(v||0))),h=Math.floor(n/60),m=n%60;
+  return h?(h+' h'+(m?' '+m+' min':'')):(m+' min');
+ }
+ function amount(v){
+  return typeof money==='function'?money(v):'$ '+Number(v||0).toLocaleString('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2});
+ }
+ function payrollFor(row){
+  var b=row&&row.querySelector('[data-v5-open]'),id=b&&b.dataset.v5Open;
+  return id&&typeof weeklyPayrolls!=='undefined'?(weeklyPayrolls||[]).find(function(w){return String(w.id)===String(id)}):null;
+ }
+ function apply(){
+  if(!document.body||!document.body.classList.contains('audit-ui-v5'))return;
+  document.querySelectorAll('#payTable .v5-row').forEach(function(row){
+   var w=payrollFor(row);if(!w)return;
+   var box=row.querySelector('.sa-v5-row-metrics');
+   if(!box){
+    box=document.createElement('div');box.className='sa-v5-row-metrics';
+    var bottom=row.querySelector('.v5-row-bottom');if(bottom)row.insertBefore(box,bottom);else row.appendChild(box);
+   }
+   box.innerHTML='<div class="sa-v5-row-metric"><small>Importe</small><b>'+amount(w.net_total)+'</b></div>'+
+    '<div class="sa-v5-row-metric"><small>Trabajadas</small><b>'+mins(w.worked_minutes)+'</b></div>'+
+    '<div class="sa-v5-row-metric"><small>Extras</small><b>'+mins(w.extra_minutes!=null?w.extra_minutes:w.overtime_minutes)+'</b></div>';
+  });
+  document.querySelectorAll('#payTable .v5-web-row').forEach(function(row){
+   var w=payrollFor(row);if(!w)return;
+   var first=row.children[0];if(first&&!first.querySelector('.sa-v5-amount')){
+    var label=w.status==='PAID'?'Importe registrado':'Importe a liquidar';
+    first.insertAdjacentHTML('beforeend','<small class="sa-v5-amount">'+label+': '+amount(w.net_total)+'</small>');
+   }
+  });
+ }
+ var queued=false,obs=new MutationObserver(function(){if(queued)return;queued=true;requestAnimationFrame(function(){queued=false;apply()})});
+ document.addEventListener('DOMContentLoaded',function(){apply();obs.observe(document.documentElement,{subtree:true,childList:true})});
+ apply();
+})();
+</script>
 </head>
 <body>
 <header><h1>Spanish Auditoría</h1><button type="button" id="logout" class="hide">Cerrar sesión</button></header>
