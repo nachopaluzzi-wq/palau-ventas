@@ -45,7 +45,7 @@ function grantAuditGrace(){
  setAuditCookie(tok);
  document.cookie=AUDIT_GRACE_COOKIE+'='+expires+'; Path=/; Max-Age=600; Secure; SameSite=Strict';
 }
-let tok='',sb,cls=[],hist=[],sups=[],mov=[],supplierAllocations=[],supplierInvoiceCredits=[],bills=[],bclients=[],emps=[],adv=[],ded=[],pay=[],advAccounts=[],schedules=[],timeEntries=[],weeklyPayrolls=[],vacations=[],vacBalances=[],employeeAccess=[],timeDebts=[],attendanceOverrides=[],pendingParsedClose=null,pendingSourceFile=null,assistantProposal={},assistantFiles=[],billPhotoFile=null,billOcrText='',supAliases=[],billPreferredSupplier='',spanishImports=[],qrStream=null,qrScanTimer=null,qrScanBusy=false,pendingFiscalQr=null,qrEvidenceFile=null;
+let tok='',sb,cls=[],hist=[],sups=[],mov=[],supplierAllocations=[],supplierInvoiceCredits=[],bills=[],bclients=[],emps=[],adv=[],ded=[],pay=[],advAccounts=[],schedules=[],timeEntries=[],weeklyPayrolls=[],vacations=[],vacBalances=[],employeeAccess=[],timeDebts=[],attendanceOverrides=[],pendingParsedClose=null,pendingSourceFile=null,assistantProposal={},assistantFiles=[],billPhotoFile=null,billOcrText='',supAliases=[],billPreferredSupplier='',spanishImports=[],qrScannerGeneration=0,qrStream=null,qrScanTimer=null,qrScanBusy=false,pendingFiscalQr=null,qrEvidenceFile=null;
 const money=n=>new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS',minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(n||0)),fmt=d=>d?new Date(d+'T12:00:00').toLocaleDateString('es-AR'):'',pct=n=>n==null?'—':Number(n).toLocaleString('es-AR',{maximumFractionDigits:2})+'%';
 function client(){sb=supabase.createClient(U,K,{global:{headers:tok?{'X-Audit-Session':tok}:{}}})}client();
 function enhanceNumericInputs(root=document){
@@ -2137,6 +2137,7 @@ async function readImageDocument(file,status){
 
 
 function stopFiscalQrScanner(){
+ qrScannerGeneration++;
  if(qrScanTimer){clearInterval(qrScanTimer);qrScanTimer=null}
  qrScanBusy=false;
  if(qrStream){
@@ -2152,6 +2153,8 @@ function fiscalQrErrorMessage(q){
  return ''
 }
 async function startFiscalQrScanner(){
+ stopFiscalQrScanner();
+ const generation=qrScannerGeneration;
  pendingFiscalQr=null;qrEvidenceFile=null;
  if(!navigator.mediaDevices?.getUserMedia){
   return A('Este navegador no permite escanear QR con cámara. Elegí Carga manual.')
@@ -2164,27 +2167,27 @@ async function startFiscalQrScanner(){
     '<div id="qrLiveStatus" class="calc">Abriendo cámara…</div>'+
     '<div class="row" style="margin-top:10px"><button onclick="stopFiscalQrScanner();documentForm(billPreferredSupplier)">Cancelar</button></div>');
 
-  qrStream=await navigator.mediaDevices.getUserMedia({
-   audio:false,
-   video:{
-    facingMode:{ideal:'environment'},
-    width:{ideal:1920},
-    height:{ideal:1080}
-   }
-  });
-
-  let v=document.getElementById('qrVideo');
+  const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}});
+  if(generation!==qrScannerGeneration){stream.getTracks().forEach(t=>t.stop());return}
+  qrStream=stream;
+  const v=document.getElementById('qrVideo');
   if(!v){stopFiscalQrScanner();return}
-  v.srcObject=qrStream;
-  await v.play();
+  const track=stream.getVideoTracks()[0];
+  try{const zoom=track?.getCapabilities?.().zoom;
+   if(zoom&&Number.isFinite(zoom.min)&&Number.isFinite(zoom.max))await track.applyConstraints({advanced:[{zoom:Math.max(zoom.min,Math.min(1,zoom.max))}]});
+  }catch(_e){}
+  if(generation!==qrScannerGeneration)return;
+  v.srcObject=stream;await v.play();
+  if(generation!==qrScannerGeneration)return;
 
   // Load JS fallback once. Native BarcodeDetector is used first when available.
   try{await ensureJsQR()}catch(_e){}
-
+  if(generation!==qrScannerGeneration)return;
   let st=document.getElementById('qrLiveStatus');
   if(st)st.textContent='Buscando QR fiscal…';
-  qrScanTimer=setInterval(scanFiscalQrFrame,350)
+  qrScanTimer=setInterval(scanFiscalQrFrame,400)
  }catch(e){
+  if(generation!==qrScannerGeneration)return;
   stopFiscalQrScanner();
   M('<h3>No pude abrir la cámara</h3><div class="bad">'+esc(e.message||String(e))+'</div>'+
     '<p class="small muted">Volvé y elegí Carga manual para registrar esta factura.</p>'+
@@ -2195,6 +2198,7 @@ async function scanFiscalQrFrame(){
  if(qrScanBusy)return;
  let v=document.getElementById('qrVideo'),c=document.getElementById('qrCanvas');
  if(!v||!c||v.readyState<2)return;
+ const generation=qrScannerGeneration;
  qrScanBusy=true;
  try{
   let vw=v.videoWidth||0,vh=v.videoHeight||0;
@@ -2207,7 +2211,7 @@ async function scanFiscalQrFrame(){
 
   let raw=await scanQrCanvasNative(c);
   if(!raw&&window.jsQR)raw=scanQrCanvasJs(c);
-  if(!raw)return;
+  if(generation!==qrScannerGeneration||!raw)return;
 
   let q=parseFiscalQrData(raw);
   if(!q){
@@ -2217,7 +2221,7 @@ async function scanFiscalQrFrame(){
   }
   stopFiscalQrScanner();
   fiscalQrReview(q,null)
- }finally{qrScanBusy=false}
+ }finally{if(generation===qrScannerGeneration)qrScanBusy=false}
 }
 function openFiscalQrFile(){
  let x=document.getElementById('qrFiscalFile');
@@ -2430,7 +2434,6 @@ function documentForm(id=''){
  '<div class="manual-bill-head"><h3>Cargar boleta</h3><div class="small muted">QR fiscal o carga manual.</div></div>'+
  '<div style="border:1px solid #d9e1e9;border-radius:14px;padding:13px;margin:12px 0;background:#f8fafc">'+
  '<button class="primary" type="button" style="width:100%;min-height:60px;font-weight:800" onclick="startFiscalQrScanner()">▣ QR con cámara</button>'+
- '<button type="button" style="width:100%;margin-top:9px;min-height:52px;font-weight:800" onclick="openFiscalQrFile()">▣ QR desde foto/PDF</button>'+
  '<button type="button" style="width:100%;margin-top:9px;min-height:52px;font-weight:800" onclick="openManualBill()">✎ Carga manual</button>'+
 
 
