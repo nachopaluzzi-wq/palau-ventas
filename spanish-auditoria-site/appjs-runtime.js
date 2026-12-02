@@ -7913,7 +7913,7 @@ function spanishMonthStep(delta){
   }
   function render(){
     if(typeof payTable==='undefined'||!payTable)return;
-    var all=rows(),shown=window.auditV5History===true?all:all.filter(function(w){return String(w.status||'')!=='PAID'&&!legacy(w)&&(!w.pay_date||String(w.pay_date)<=addDaysISO(localISODate(),1))}),blockedRows=shown.filter(blocked),pending=shown.filter(function(w){return String(w.status||'')!=='PAID'}).length,reviewCount=shown.reduce(function(n,w){return n+Number(w.review_count||0)},0);
+    var all=rows(),today=localISODate(),currentPeriod=function(w){return String(w.period_start||'')<=today&&String(w.period_end||'')>=today},shown=window.auditV5History===true?all:all.filter(function(w){return String(w.status||'')!=='PAID'&&!legacy(w)&&(!w.pay_date||String(w.pay_date)<=addDaysISO(today,1)||currentPeriod(w))}),blockedRows=shown.filter(blocked),pending=shown.filter(function(w){return String(w.status||'')!=='PAID'}).length,reviewCount=shown.reduce(function(n,w){return n+Number(w.review_count||0)},0);
     payTable.innerHTML=window.matchMedia('(max-width:760px)').matches?mobileMarkup(shown,blockedRows,pending,reviewCount):webMarkup(shown,blockedRows,pending,reviewCount);
     bind();
   }
