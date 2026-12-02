@@ -3761,6 +3761,8 @@ function localDateTimeInput(v){
 }
 function employeeById(id){return emps.find(x=>x.id===id)}
 function openAdvances(eid){return advAccounts.filter(x=>x.employee_id===eid&&x.status==='OPEN')}
+// Explicitly dated recoveries are allocated to their own account, never to an unrelated loan.
+function payrollDatedAdvance(w,a){const due=String(a?.reason||'').match(/Descontar en liquidaci[oó]n (\d{4}-\d{2}-\d{2})\b/i)?.[1];return due&&String(w?.pay_date||'')>=due&&w?.status!=='PAID'?Math.max(0,Number(a.balance||0)):0}
 function employeeDebt(eid){return openAdvances(eid).reduce((s,x)=>s+Number(x.balance||0),0)}
 function employeeScheduleCount(eid){return schedules.filter(x=>x.employee_id===eid&&x.active).length}
 function employeeHasPin(eid){return employeeAccess.some(x=>x.employee_id===eid&&x.active)}
@@ -4218,7 +4220,7 @@ function payrollBatchPreview(){
      (flag?'<div class="small bad">Tiene ajustes pendientes de revisión. Liquidalo individualmente.</div>':'')+
      (loans.length?'<details style="margin:10px 0"><summary style="cursor:pointer;font-weight:650">Descontar adelantos ('+loans.length+')</summary>'+
       loans.map(a=>'<label style="display:block;margin-top:9px">Adelanto '+fmt(a.advance_date)+' · Saldo '+money(a.balance)+
-       '<input class="batchAdvanceAmount" data-payroll-id="'+esc(w.id)+'" data-advance-id="'+esc(a.id)+'" type="text" inputmode="decimal" value="0" style="width:100%;min-height:42px;margin-top:3px" oninput="payrollBatchCalc()" /></label>').join('')+
+       '<input class="batchAdvanceAmount" data-payroll-id="'+esc(w.id)+'" data-advance-id="'+esc(a.id)+'" type="text" inputmode="decimal" value="'+esc(decimalInputValue(payrollDatedAdvance(w,a)))+'" style="width:100%;min-height:42px;margin-top:3px" oninput="payrollBatchCalc()" /></label>').join('')+
       '</details>':'')+
     '</div>';
   }).join('')+
@@ -4622,20 +4624,21 @@ function payrollDetail(id){
   const quotaValue=meta.value;
   const paidCount=priorInstallmentsPaid(a);
   const quotaNumber=paidCount+1;
-  const planned=isLastWeekOfMonth&&totalInstallments>0&&quotaValue>0&&paidCount<totalInstallments?Math.min(Number(a.balance||0),quotaValue):0;
-  return {a,totalInstallments,quotaValue,paidCount,quotaNumber,planned};
- });
+  const dated=payrollDatedAdvance(w,a);
+  const planned=dated|| (isLastWeekOfMonth&&totalInstallments>0&&quotaValue>0&&paidCount<totalInstallments?Math.min(Number(a.balance||0),quotaValue):0);
+  return {a,totalInstallments,quotaValue,paidCount,quotaNumber,planned,dated};
+ }).sort((a,b)=>Number(!!b.dated)-Number(!!a.dated));
  const plannedTotal=automaticPlans.reduce((n,x)=>n+Number(x.planned||0),0);
  const autoDeduction=Number(w.advance_deduction||0)>0?Number(w.advance_deduction||0):plannedTotal;
  let autoRemaining=autoDeduction;
  const loanInput=oa.length?
   '<div style="margin:10px 0"><b>Adelantos pendientes · '+money(oa.reduce((n,a)=>n+Number(a.balance||0),0))+'</b><div class="small muted">Las cuotas se programan automáticamente para la última semana de cada mes y se imputan recién al confirmar la liquidación.</div>'+automaticPlans.map(plan=>{
    const a=plan.a;
-   const planned=Number(w.advance_deduction||0)>0?Math.min(Math.max(0,Number(a.balance||0)),autoRemaining):plan.planned;
+   const planned=Number(w.advance_deduction||0)>0?Math.min(Math.max(0,Number(a.balance||0)),autoRemaining,plan.dated||Number(a.balance||0)):plan.planned;
    autoRemaining=Math.max(0,autoRemaining-planned);
    const quotaLabel=plan.totalInstallments>0?' · Próxima cuota '+plan.quotaNumber+' de '+plan.totalInstallments+' · '+money(plan.quotaValue):'';
    const scheduled=planned>0?'<div class="small ok" style="margin:5px 0">Programada automáticamente para esta liquidación: '+money(planned)+'</div>':'';
-   return '<div style="margin-top:9px"><label style="display:block;margin-bottom:4px">Adelanto '+fmt(a.advance_date)+' · Saldo '+money(a.balance)+quotaLabel+'</label>'+scheduled+
+   return '<div style="margin-top:9px"><label style="display:block;margin-bottom:4px">Adelanto '+fmt(a.advance_date)+' · Saldo '+money(a.balance)+(plan.dated?' · '+esc(String(a.reason||'').split(' (')[0]):quotaLabel)+'</label>'+scheduled+
    '<input type="text" inputmode="decimal" class="wpAdvanceAmount" data-advance-id="'+esc(a.id)+'" value="'+esc(decimalInputValue(planned))+'" style="width:100%;min-height:45px" oninput="weeklyPayCalc()" aria-label="Descuento del adelanto '+esc(fmt(a.advance_date))+'"></div>'
   }).join('')+'</div>':'';
  const canEditExtras=!history&&['OPEN','DUE'].includes(w.status);
