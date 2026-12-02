@@ -171,6 +171,12 @@ body.audit-ui-v5 .sa-v5-amount{display:block;color:#173b6d;font-size:11px;font-w
     first.insertAdjacentHTML('beforeend','<small class="sa-v5-amount">'+label+': '+amount(w.net_total)+'</small>');
    }
   });
+  var actions=document.querySelector('#payTable .audit-payroll-v5 .v5-actions');
+  if(actions&&!actions.querySelector('.sa-v5-attendance')){
+   var review=document.createElement('button');review.type='button';review.className='v5-btn sa-v5-attendance';review.textContent='Consultar fichajes';review.onclick=function(){timeReviewScreen()};
+   var punch=document.createElement('button');punch.type='button';punch.className='v5-btn sa-v5-attendance';punch.textContent='Abrir fichaje';punch.onclick=function(){openPunchApp()};
+   actions.appendChild(review);actions.appendChild(punch);
+  }
  }
  var queued=false,obs=new MutationObserver(function(){if(queued)return;queued=true;requestAnimationFrame(function(){queued=false;apply()})});
  document.addEventListener('DOMContentLoaded',function(){apply();obs.observe(document.documentElement,{subtree:true,childList:true})});
