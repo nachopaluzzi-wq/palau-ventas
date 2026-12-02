@@ -181,6 +181,7 @@ body.audit-ui-v5 .sa-v5-amount{display:block;color:#173b6d;font-size:11px;font-w
  var queued=false,obs=new MutationObserver(function(){if(queued)return;queued=true;requestAnimationFrame(function(){queued=false;apply()})});
  document.addEventListener('DOMContentLoaded',function(){apply();obs.observe(document.documentElement,{subtree:true,childList:true})});
  apply();
+ var attempts=0,settle=setInterval(function(){apply();if(++attempts>=30)clearInterval(settle)},500);
 })();
 </script>
 </head>
