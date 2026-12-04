@@ -23,7 +23,7 @@ button{cursor:pointer}
 @media (min-width:850px){#nav{position:fixed!important;top:0!important;bottom:0!important;left:0!important;right:auto!important;width:195px!important;display:flex!important;flex-direction:column!important;justify-content:flex-start!important;gap:5px!important;padding:76px 9px 12px!important;border-top:0!important;border-right:1px solid #e5e7eb!important;overflow-x:hidden!important;overflow-y:auto!important}#nav.hide{display:none!important}#nav button{flex:0 0 auto!important;width:100%!important;min-width:0!important;min-height:45px!important;padding:9px 10px!important;display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:flex-start!important;gap:9px!important;text-align:left!important;white-space:nowrap!important;font-size:13px!important;line-height:1.2!important}#nav button .navico{display:inline-flex!important;align-items:center!important;justify-content:center!important;flex:0 0 22px!important;width:22px!important;height:22px!important;font-size:17px!important;line-height:1!important}#nav button .navico svg,#nav button .navico img{width:19px!important;height:19px!important;max-width:19px!important;max-height:19px!important}#nav button .navtxt{display:inline-block!important;flex:1 1 auto!important;min-width:0!important;font-size:13px!important;line-height:1.25!important;white-space:normal!important;overflow-wrap:normal!important;word-break:normal!important}header{margin-left:195px!important}.wrap{margin-left:195px!important;max-width:calc(100% - 195px)!important;padding-bottom:28px!important}}
 </style>
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script defer src="/appjs-runtime.js?v=20261204_boletas_manual_qr"></script>
+<script defer src="/appjs-runtime.js?v=20261204_visual_fichajes"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style id="sa-attendance-alert">
 #auditAttendanceAlert{margin:12px 0;border:1px solid #f3b74d;border-left:5px solid #e08b00;border-radius:14px;background:#fff9eb;color:#24344d;padding:12px;box-shadow:0 3px 14px rgba(25,45,75,.08)}
@@ -151,6 +151,15 @@ body.audit-ui-v5 .sa-v5-amount{display:block;color:#173b6d;font-size:11px;font-w
   var b=row&&row.querySelector('[data-v5-open]'),id=b&&b.dataset.v5Open;
   return id&&typeof weeklyPayrolls!=='undefined'?(weeklyPayrolls||[]).find(function(w){return String(w.id)===String(id)}):null;
  }
+ function payrollUsesBase(w){
+  return Boolean(w&&w.status!=='PAID'&&w.source_mode==='AUTO'&&typeof employeeHasPin==='function'&&!employeeHasPin(w.employee_id)&&Number(w.worked_minutes)>0&&Number(w.worked_minutes)===Number(w.scheduled_minutes));
+ }
+ function notePayrollBase(container,w){
+  var n=container.querySelector('.sa-payroll-evidence');
+  if(payrollUsesBase(w)){
+   if(!n){n=document.createElement('span');n.className='sa-payroll-evidence';n.textContent='Horas habituales · Sin PIN';container.appendChild(n)}
+  }else if(n)n.remove();
+ }
  function apply(){
   if(!document.body||!document.body.classList.contains('audit-ui-v5'))return;
   document.querySelectorAll('#payTable .v5-row').forEach(function(row){
@@ -161,13 +170,14 @@ body.audit-ui-v5 .sa-v5-amount{display:block;color:#173b6d;font-size:11px;font-w
     var bottom=row.querySelector('.v5-row-bottom');if(bottom)row.insertBefore(box,bottom);else row.appendChild(box);
    }
    var metrics='<div class="sa-v5-row-metric"><small>Importe</small><b>'+amount(w.net_total)+'</b></div>'+
-    '<div class="sa-v5-row-metric"><small>Trabajadas</small><b>'+mins(w.worked_minutes)+'</b></div>'+
+    '<div class="sa-v5-row-metric"><small>'+(payrollUsesBase(w)?'Horas base':'Trabajadas')+'</small><b>'+mins(w.worked_minutes)+'</b></div>'+
     '<div class="sa-v5-row-metric"><small>Extras</small><b>'+mins(w.extra_minutes!=null?w.extra_minutes:w.overtime_minutes)+'</b></div>';
    if(box.innerHTML!==metrics)box.innerHTML=metrics;
+   notePayrollBase(row.querySelector('.v5-row-top > div')||row,w);
   });
   document.querySelectorAll('#payTable .v5-web-row').forEach(function(row){
    var w=payrollFor(row);if(!w)return;
-   var first=row.children[0];if(first&&!first.querySelector('.sa-v5-amount')){
+   var first=row.children[0];if(first)notePayrollBase(first,w);if(first&&!first.querySelector('.sa-v5-amount')){
     var label=w.status==='PAID'?'Importe registrado':'Importe a liquidar';
     first.insertAdjacentHTML('beforeend','<small class="sa-v5-amount">'+label+': '+amount(w.net_total)+'</small>');
    }
@@ -185,9 +195,111 @@ body.audit-ui-v5 .sa-v5-amount{display:block;color:#173b6d;font-size:11px;font-w
  var attempts=0,settle=setInterval(function(){apply();if(++attempts>=30)clearInterval(settle)},500);
 })();
 </script>
+<style id="sa-visual-operativa-20261204">
+/* Spanish: interfaz operativa. Contraste alto, una acción principal y ritmo visual común. */
+body.audit-ui-v2,body.audit-ui-v5 {
+ --sa-ink:#122e36;--sa-sub:#486169;--sa-line:#d4e1df;--sa-paper:#fff;--sa-bg:#eef4f2;
+ --sa-brand:#146754;--sa-brand-hover:#0c5243;--sa-tint:#e2f2eb;--sa-warn:#784a12;
+ --bg:var(--sa-bg)!important;--text:var(--sa-ink)!important;--primary:var(--sa-brand)!important;--line:var(--sa-line)!important;
+ background:var(--sa-bg)!important;color:var(--sa-ink)!important;
+ font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+}
+body > header:first-child {min-height:67px!important;padding-block:10px!important;background:#fff!important;border-bottom:1px solid #d4e1df!important;box-shadow:none!important}
+body > header:first-child h1 {display:flex;align-items:center;gap:10px;font-size:clamp(17px,4.6vw,22px)!important;font-weight:760!important;letter-spacing:-.04em!important;color:#18343b!important;min-width:0}
+body > header:first-child h1 .app-subtitle {display:none!important}
+.sa-brandmark {display:inline-grid;place-items:center;flex:0 0 36px;height:36px;border-radius:11px;background:#176553;color:#fff;font-size:22px;font-weight:760;letter-spacing:-.08em;font-family:Georgia,serif;line-height:1}
+body #logout {font-size:12px!important;min-height:38px!important;padding:7px 10px!important;color:#496066!important}
+body #auth {width:min(440px,calc(100% - 32px));margin:clamp(38px,12vh,110px) auto 0!important;padding:clamp(20px,6vw,32px)!important;border:1px solid #d4e1df!important;border-radius:22px!important;box-shadow:0 16px 50px #12332c12!important}
+body #auth h2 {font-size:clamp(21px,5vw,25px);font-weight:760;letter-spacing:-.04em;color:#14353b;margin-top:0}
+body #adminLoginSubmit {width:100%;background:#146754!important;border-color:#146754!important;color:#fff!important;min-height:46px}
+body :is(button,input,select,textarea,summary):focus-visible {outline:3px solid #137b65!important;outline-offset:3px}
+body.audit-ui-v2 #app .wrap {padding-top:clamp(15px,4vw,26px)}
+body #app .section-title {display:flex;align-items:center;gap:10px;margin:0 0 13px}
+body #app .section-title h2 {font-size:clamp(22px,5.4vw,30px);font-weight:760;line-height:1.16;letter-spacing:-.045em;margin:0;color:#18343b}
+body #app .section-title::before {content:"";height:18px;width:4px;border-radius:10px;background:#1c826c;flex:none}
+body #app #p-sueldos:has(.v5-head)>.section-title {display:none}
+body #app :is(.card,.supplier-card,.kpi,.control-center,.employee-week-card,.statement-summary>div) {
+ color:#15353c;border:1px solid #d4e1df!important;background:#fff!important;border-radius:15px!important;box-shadow:0 3px 12px #193b3210!important;
+}
+body #app :is(.small,.muted) {color:#4e686d}
+body #spanishControl {padding:clamp(12px,3vw,19px)!important;margin:0 0 15px!important}
+body #spanishControl .control-head h2 {font-size:16px;font-weight:760;letter-spacing:-.025em;margin:0 0 10px;color:#17383c}
+body #spanishControl .control-buttons {display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+body #spanishControl .control-buttons button:not([data-control="txt"]) {display:flex!important;column-gap:8px;align-items:center;justify-content:flex-start;min-width:0;min-height:54px;white-space:normal;text-align:left;padding:9px 10px!important;border-radius:11px!important}
+body #spanishControl .control-buttons button:not([data-control="txt"])::before {content:"";width:18px;height:18px;flex:0 0 18px;background:currentColor;mask:var(--sa-icon) no-repeat center/contain;-webkit-mask:var(--sa-icon) no-repeat center/contain}
+body #spanishControl [data-control="invoice"] {--sa-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linecap='round' stroke-linejoin='round' stroke-width='2'%3E%3Cpath d='M6 2h9l4 4v16H6zM14 2v5h5M9 12h7M9 16h5'/%3E%3C/svg%3E")}
+body #spanishControl [data-control="payment"] {--sa-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linecap='round' stroke-linejoin='round' stroke-width='2'%3E%3Crect x='3' y='5' width='18' height='14' rx='2'/%3E%3Cpath d='M3 10h18M7 15h3'/%3E%3C/svg%3E")}
+body #spanishControl [data-control="credit"] {--sa-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linecap='round' stroke-width='2'%3E%3Crect x='4' y='3' width='16' height='18' rx='2'/%3E%3Cpath d='M8 8h8M9 15h6'/%3E%3C/svg%3E")}
+body #spanishControl [data-control="remitos"] {--sa-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linejoin='round' stroke-width='2'%3E%3Cpath d='M3 7l9-4 9 4v10l-9 4-9-4zm0 0l9 4 9-4m-9 4v10'/%3E%3C/svg%3E")}
+body #app button:not(.primary):not(.iconbtn):not(.x):not(.danger),body #modal button:not(.primary):not(.iconbtn):not(.x):not(.danger) {border-color:#ccddda;color:#264d50}
+body #app button.primary,body #modal button.primary {background:#146754!important;border-color:#146754!important;color:#fff!important;box-shadow:0 3px 9px #14534129!important}
+body #app button.primary:not(:disabled):hover,body #modal button.primary:not(:disabled):hover {background:#0c5243!important}
+body #app :is(input,select,textarea),body #modal :is(input,select,textarea) {border-color:#c3d7d3}
+body #p-proveedores #sq {border-radius:13px!important;min-height:47px;background:#fff;padding-inline:14px}
+body #app .sa-mobile-table .sa-mobile-record {border-color:#d6e3e0;border-radius:12px;margin-bottom:9px;padding:8px}
+body #app .sa-mobile-table .sa-mobile-record:nth-of-type(even) {background:#f8fbfa}
+.sa-mobile-table .sa-mobile-record > [data-sa-col]:not([data-sa-col=""])::before {color:#48646a;font-size:11px;font-weight:760}
+body #nav:not(.hide) {background:#fff!important;border-color:#d2e0dd!important;box-shadow:0 -5px 20px #20403910!important}
+body #nav button:not(.active) {color:#4e676c!important}
+body #nav button.active {background:#dfefe8!important;color:#115a47!important}
+body #nav button.active .navtxt {font-weight:800}
+body #nav :is(button:hover,button:focus-visible):not(.active) {background:#edf5f2!important}
+body #modal .sheet {color:#16383e;background:#f7faf8!important;border-color:#d0e1dc!important}
+body #modal .sheet > h3,body #modal .manual-bill-head h3 {font-size:clamp(22px,5.5vw,27px)!important;color:#173940!important;letter-spacing:-.045em}
+body #modal .sheet .sa-bill-actions {background:#edf5f1!important;border-color:#ccdeda!important}
+body #modal .sa-bill-actions .sa-bill-icon:not(button.primary *) {background:#e4f1eb!important;color:#176350!important}
+body #modal #manualBillDetails {background:#fff!important;border-color:#d1e1de!important;border-radius:13px!important}
+body #modal .manual-bill-savebar,body #modal .sheet .row:has(> #qrSave) {background:#f7faf8!important;box-shadow:0 -6px 12px #f7faf8!important;border-color:#d5e3de!important}
+body #modal .qr-frame {border-color:#56d3aa!important}
+body #payTable .audit-payroll-v5 {background:transparent!important;color:#17373c}
+body #payTable .v5-head {position:relative!important;top:auto!important;margin:0 0 12px;padding:clamp(14px,4vw,22px)!important;min-height:0!important;background:#193b3c!important;color:#fff!important;border:0!important;border-radius:17px!important;box-shadow:none!important}
+body #payTable .v5-head .v5-title {font-size:clamp(24px,6vw,33px)!important;line-height:1.08;color:#fff!important;letter-spacing:-.045em}
+body #payTable .v5-head :is(.v5-eyebrow,.v5-sub) {color:#d1e8df!important}
+body #payTable .v5-head .v5-btn:not(.primary) {background:#fff!important;color:#1b4b46!important;border-color:#fff!important}
+body #payTable .v5-head .v5-btn.primary {background:#1e795f!important;border-color:#56a591!important;color:#fff!important}
+body #payTable .v5-summary {border-color:#d3e1de!important;background:#eaf3ef!important;color:#244e4f!important;border-radius:13px!important}
+body #payTable .v5-section-head h2 {color:#17393d!important;font-size:17px!important;font-weight:750}
+body #payTable .v5-row {background:#fff!important;border:1px solid #d4e2df!important;border-radius:13px!important;box-shadow:none!important}
+body #payTable .v5-row.blocked {border-left:3px solid #9b662b!important}
+body #payTable .v5-name {font-size:16px!important;color:#12383e!important}
+body #payTable :is(.v5-period,.v5-meta,.v5-web-row small) {color:#4d666a!important}
+body #payTable .sa-v5-row-metric {background:#f1f7f4!important;border-color:#d8e6e2!important;text-align:left!important;padding:7px 6px!important}
+body #payTable .sa-v5-row-metric small {color:#4e686a!important;font-size:10px!important;letter-spacing:0!important;text-transform:none!important}
+body #payTable .sa-v5-row-metric b {color:#1b4a45!important;white-space:normal!important;overflow-wrap:anywhere}
+body #payTable .sa-payroll-evidence {display:block;padding:6px 8px;margin:7px 0;color:#71460e;background:#fff4da;font-size:12px;font-weight:690;border-radius:7px}
+body #auditV5Overlay .v5-sheet {background:#f5faf7!important;color:#153b3d!important}
+body #auditV5Overlay .v5-sheet :is(h2,h3,.v5-detail-stat b) {color:#173d42!important}
+body #auditV5Overlay .v5-incident {background:#fff!important;border:1px solid #e5ddcc!important;border-left:3px solid #a16c29!important;border-radius:11px!important}
+@media(max-width:600px){
+ body > header:first-child {padding-inline:12px!important}
+ .sa-brandmark {flex-basis:32px;height:32px;border-radius:9px;font-size:20px}
+ body #spanishControl .control-buttons {grid-template-columns:repeat(2,minmax(0,1fr))}
+ body #spanishControl .control-buttons button {font-size:clamp(12px,3.6vw,14px)!important}
+ body #nav button {border-radius:11px!important;min-height:55px!important}
+ body #payTable .v5-actions {display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));row-gap:6px!important}
+ body #payTable .v5-actions .v5-btn {min-width:0!important;white-space:normal!important;font-size:clamp(11px,3.45vw,13px)!important;padding:7px 5px!important}
+ body #auditV5Overlay .v5-sheet {max-height:91dvh!important}
+}
+@media(min-width:850px){body #nav:not(.hide){background:#fbfdfc!important;box-shadow:none!important}}
+@media(prefers-reduced-motion:reduce){body :is(button,a){transition:none!important;scroll-behavior:auto!important}}
+/* Fichaje público: el runtime reconstruye la pantalla. Se conserva su lógica y solo se viste el quiosco. */
+html:has(.kwrap),body:has(.kwrap) {background:#eaf3ee!important;color:#15393c!important}
+body .kwrap {max-width:505px!important;padding:clamp(13px,4vw,24px)!important}
+body .kwrap .kbrand {background:#193c3c!important;border-radius:19px!important;color:#fff!important;margin:0 0 12px;padding:23px 12px 20px!important}
+body .kwrap .kbrand b {font-family:Georgia,serif!important;font-size:clamp(30px,8vw,42px)!important;letter-spacing:-.055em}
+body .kwrap .kbrand div {color:#d0e7df!important;font-size:15px!important}
+body .kwrap .kcard {border-color:#d2e1dc!important;border-radius:17px!important;box-shadow:0 4px 17px #2143320d!important;padding:clamp(12px,4vw,20px)!important}
+body .kwrap .kcard h2 {color:#173c42!important;font-size:clamp(20px,5.7vw,24px)!important;letter-spacing:-.032em;margin-bottom:12px}
+body .kwrap .kstaff {grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px!important}
+body .kwrap .kstaff button {min-width:0!important;min-height:58px!important;border-color:#c5dbd4!important;background:#f4faf7!important;color:#1c453f!important;text-align:left;font-size:14px!important;overflow-wrap:anywhere}
+body .kwrap .kstaff button:hover {background:#e5f2ec!important}
+body .kwrap .kprimary {background:#146754!important;color:#fff!important;min-height:54px!important}
+body .kwrap .kpin {border-color:#b9d4cc!important}
+body .kwrap .kfooter {color:#4f6a68!important;font-size:12px!important}
+</style>
 </head>
 <body>
-<header><h1>Spanish Auditoría</h1><button type="button" id="logout" class="hide">Cerrar sesión</button></header>
+<header><h1><span class="sa-brandmark" aria-hidden="true">S</span><span>Spanish Auditoría</span></h1><button type="button" id="logout" class="hide">Cerrar sesión</button></header>
 <div id="auth" aria-live="polite"><h2>Acceso administrativo</h2><p>Preparando acceso por PIN…</p></div>
 <div id="app" class="hide"><main class="wrap">
 <section id="p-home">

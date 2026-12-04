@@ -5045,7 +5045,7 @@ function kioskRenderShell(){
  '<div class="kwrap">'+
   '<div class="kbrand"><b>Spanish</b><div>Fichaje de personal</div></div>'+
   '<div id="kList" class="kcard"><h2 style="margin-top:0">'+(PERSONAL_FICHAJE_ID?'Mi fichaje':'Elegí tu nombre')+'</h2><div id="kStaff" class="kstaff"></div><div id="kListMsg" class="kmsg muted"></div></div>'+
-  '<div id="kPin" class="kcard hide"><div class="center"><div id="kPinName" class="kname"></div><div class="small muted">Ingresá tu PIN</div></div><input id="kPinInput" class="kpin" type="password" inputmode="numeric" maxlength="4" autocomplete="off"><button class="kprimary" onclick="kioskSignin()">Continuar</button><button class="ksecondary" onclick="kioskBack()">Volver</button><div id="kPinMsg" class="kmsg muted"></div></div>'+
+  '<div id="kPin" class="kcard hide"><div class="center"><div id="kPinName" class="kname"></div><label class="small muted" for="kPinInput">Ingresá tu PIN</label></div><input id="kPinInput" class="kpin" type="password" inputmode="numeric" maxlength="4" autocomplete="off"><button class="kprimary" onclick="kioskSignin()">Continuar</button><button class="ksecondary" onclick="kioskBack()">Volver</button><div id="kPinMsg" class="kmsg muted"></div></div>'+
   '<div id="kPunch" class="kcard hide"><div class="center"><div id="kWho" class="kname"></div></div><div id="kState" class="kstate"></div><button id="kPunchBtn" class="kprimary" onclick="kioskPunch()"></button><button class="ksecondary" onclick="kioskBack()">Cancelar</button><div id="kPunchMsg" class="kmsg muted"></div></div>'+
   '<div id="kDone" class="kcard ksuccess hide center"><div id="kDoneText" class="kname" style="font-size:22px"></div><div id="kDoneSub" class="small" style="margin-top:6px"></div></div>'+
   '<div class="kfooter">La hora se registra automáticamente en el servidor. El empleado no puede editarla.</div>'+
@@ -7874,14 +7874,43 @@ function spanishMonthStep(delta){
   var close=function(){var x=document.getElementById('auditV5Overlay');if(x)x.remove()};
   var toast=function(msg){if(typeof A==='function')return A(msg);alert(msg)};
   window.auditV5Override=async function(employeeId,status,workDate){workDate=workDate||prompt('Fecha (AAAA-MM-DD):','');if(!workDate)return;var reason=prompt(status==='ABSENT'?'Motivo de inasistencia:':status==='EXTRA_DAY'?'Motivo del día extra:':'Motivo de corrección:','Corrección administrativa');if(!reason)return;var r=await sb.rpc('audit_set_attendance_override',{p_employee_id:employeeId,p_work_date:workDate,p_status:status,p_reason:reason});if(r.error)return toast(r.error.message||'No se pudo guardar.');attendanceOverrides=(attendanceOverrides||[]).filter(function(o){return !(o.employee_id===employeeId&&o.work_date===workDate)});if(status!=='CLEAR')attendanceOverrides.push({employee_id:employeeId,work_date:workDate,status:status});if(typeof attendanceAlertInstall==='function')attendanceAlertInstall();toast('Cambio guardado. Se recalculó la semana.');close();render()};
-  window.auditV5Add=async function(employeeId,workDate){workDate=workDate||prompt('Fecha (AAAA-MM-DD):','');if(!workDate)return;var ini=prompt('Entrada (AAAA-MM-DD HH:MM):',workDate+' 08:00');if(!ini)return;var out=prompt('Salida (AAAA-MM-DD HH:MM):',workDate+' 16:00');if(!out)return;var reason=prompt('Motivo:','Fichaje olvidado corregido por Administración');if(!reason)return;var r=await sb.rpc('audit_admin_add_time_entry',{p_employee_id:employeeId,p_work_date:workDate,p_clock_in_at:ini.replace(' ','T')+':00Z',p_clock_out_at:out.replace(' ','T')+':00Z',p_reason:reason});if(r.error)return toast(r.error.message||'No se pudo guardar.');toast('Fichaje corregido y semana recalculada.');close();render()};
+  function argentinaAttendanceIso(input){
+    const v=String(input||'').trim().replace('T',' ');
+    if(!/^20[0-9]{2}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$/.test(v))return null;
+    const local=v.replace(' ','T')+':00';
+    const shifted=new Date(local+'Z');
+    if(!Number.isFinite(shifted.getTime())||shifted.toISOString().slice(0,19)!==local)return null;
+    return new Date(local+'-03:00').toISOString();
+  }
+  let addingAttendance=false;
+  window.auditV5Add=async function(employeeId,workDate){
+    if(addingAttendance)return;
+    workDate=String(workDate||prompt('Fecha (AAAA-MM-DD):','')||'').trim();
+    if(!workDate)return;
+    if(!argentinaAttendanceIso(workDate+' 00:00'))return toast('Ingresá una fecha válida.');
+    const ini=prompt('Entrada (hora argentina · AAAA-MM-DD HH:MM):',workDate+' 08:00');if(!ini)return;
+    const out=prompt('Salida (hora argentina · AAAA-MM-DD HH:MM):',workDate+' 16:00');if(!out)return;
+    const inIso=argentinaAttendanceIso(ini),outIso=argentinaAttendanceIso(out);
+    if(!inIso||!outIso)return toast('Revisá la fecha y hora de entrada y salida.');
+    if(ini.trim().slice(0,10)!==workDate||Date.parse(outIso)<=Date.parse(inIso))return toast('La entrada debe corresponder a la fecha del fichaje y la salida ser posterior.');
+    const reason=String(prompt('Motivo:','Fichaje olvidado corregido por Administración')||'').trim();if(!reason)return;
+    addingAttendance=true;
+    try {
+      const r=await sb.rpc('audit_admin_add_time_entry',{p_employee_id:employeeId,p_work_date:workDate,p_clock_in_at:inIso,p_clock_out_at:outIso,p_reason:reason});
+      if(r.error)return toast(r.error.message||'No se pudo guardar.');
+      try{if(typeof loadPeople==='function')await loadPeople();}
+      catch(_e){close();return toast('Fichaje guardado. Recargá la pantalla para ver la liquidación actualizada.');}
+      close();render();toast('Fichaje guardado en hora argentina.');
+    }catch(e){toast(e?.message||'No se pudo confirmar el guardado. Revisá el registro antes de volver a intentar.');}
+    finally{addingAttendance=false;}
+  };
   function openReview(id){
     var w=(typeof weeklyPayrolls!=='undefined'&&weeklyPayrolls||[]).find(function(x){return String(x.id)===String(id)});if(!w)return;
     var e=emp(w.employee_id),es=entries(w),inc=es.filter(incident),missing=[];
     var cur=new Date(String(w.period_start||'')+'T12:00:00'),end=new Date(String(w.period_end||'')+'T12:00:00');
     while(cur<=end){var ds=cur.toISOString().slice(0,10),wd=cur.getDay()===0?7:cur.getDay(),sh=(typeof schedules!=='undefined'&&schedules||[]).find(function(s){return String(s.employee_id)===String(w.employee_id)&&Number(s.iso_weekday)===wd&&s.active});if(sh&&!es.some(function(t){return String(t.work_date)===ds&&t.clock_in_at&&t.clock_out_at&&String(t.review_status||'')!=='REVIEW'}))missing.push(ds);cur.setDate(cur.getDate()+1)}
     var readOnly=String(w.status||'')==='PAID'||legacy(w);
-    var h='<div class="v5-modal" id="auditV5Overlay"><div class="v5-sheet"><div class="v5-sheet-head"><div><h2>'+esc(e.name||'Empleado')+'</h2><p>'+fmt(w.period_start)+' al '+fmt(w.period_end)+' · '+esc(w.status||'OPEN')+'</p></div><button class="v5-close" id="v5Close">×</button></div><div class="v5-detail-stats"><div class="v5-detail-stat"><small>Trabajado</small><b>'+Math.round(Number(w.worked_minutes||0)/60*10)/10+' h</b></div><div class="v5-detail-stat"><small>Ausencia</small><b>'+Math.round(Number(w.absence_minutes||0)/60*10)/10+' h</b></div><div class="v5-detail-stat"><small>Extra</small><b>'+Math.round(Number(w.extra_minutes||0)/60*10)/10+' h</b></div></div>'+(readOnly?'<div class="v5-empty">Período de solo lectura.</div>':'<div class="v5-rule">Extras por jornada: 0–14 = 0 · 15–44 = 30 · 45–74 = 60 minutos.</div><div class="v5-sheet-actions"><button class="v5-btn primary" data-v5-action="add">Cargar fichaje</button><button class="v5-btn" data-v5-action="absent">Marcar ausencia</button><button class="v5-btn" data-v5-action="extra">Día extra</button></div><div>');
+    var h='<div class="v5-modal" id="auditV5Overlay"><div class="v5-sheet"><div class="v5-sheet-head"><div><h2>'+esc(e.name||'Empleado')+'</h2><p>'+fmt(w.period_start)+' al '+fmt(w.period_end)+' · '+esc(w.status||'OPEN')+'</p></div><button type="button" class="v5-close" id="v5Close" aria-label="Cerrar detalle">×</button></div><div class="v5-detail-stats"><div class="v5-detail-stat"><small>Trabajado</small><b>'+Math.round(Number(w.worked_minutes||0)/60*10)/10+' h</b></div><div class="v5-detail-stat"><small>Ausencia</small><b>'+Math.round(Number(w.absence_minutes||0)/60*10)/10+' h</b></div><div class="v5-detail-stat"><small>Extra</small><b>'+Math.round(Number(w.extra_minutes||0)/60*10)/10+' h</b></div></div>'+(readOnly?'<div class="v5-empty">Período de solo lectura.</div>':'<div class="v5-rule">Extras por jornada: 0–14 = 0 · 15–44 = 30 · 45–74 = 60 minutos.</div><div class="v5-sheet-actions"><button class="v5-btn primary" data-v5-action="add">Cargar fichaje</button><button class="v5-btn" data-v5-action="absent">Marcar ausencia</button><button class="v5-btn" data-v5-action="extra">Día extra</button></div><div>');
     if(!readOnly){inc.forEach(function(t){h+='<div class="v5-incident"><div><b>'+fmt(t.work_date)+'</b><small>'+esc((t.anomaly_detail&&t.anomaly_detail.message)||t.notes||t.anomaly_code||'Fichaje para revisar')+'</small></div><div class="v5-incident-actions"><button class="v5-btn" data-v5-action="absent" data-date="'+esc(t.work_date)+'">Ausencia</button><button class="v5-btn" data-v5-action="add" data-date="'+esc(t.work_date)+'">Corregir</button><button class="v5-btn" data-v5-action="clear" data-date="'+esc(t.work_date)+'">Quitar</button></div></div>'});missing.forEach(function(ds){h+='<div class="v5-incident"><div><b>'+fmt(ds)+'</b><small>Día programado sin fichaje</small></div><div class="v5-incident-actions"><button class="v5-btn" data-v5-action="absent" data-date="'+ds+'">Ausencia</button><button class="v5-btn" data-v5-action="add" data-date="'+ds+'">Cargar</button></div></div>'});if(!inc.length&&!missing.length)h+='<div class="v5-empty">No hay incidencias individuales.</div>';h+='</div>'}
     h+='</div></div>';document.body.insertAdjacentHTML('beforeend',h);var wrap=document.getElementById('auditV5Overlay');document.getElementById('v5Close').onclick=close;wrap.addEventListener('click',function(ev){var b=ev.target.closest('[data-v5-action]');if(!b)return;var a=b.dataset.v5Action,d=b.dataset.date||'';if(a==='add')auditV5Add(w.employee_id,d);else if(a==='absent')auditV5Override(w.employee_id,'ABSENT',d);else if(a==='extra')auditV5Override(w.employee_id,'EXTRA_DAY',d);else if(a==='clear')auditV5Override(w.employee_id,'CLEAR',d)});
   }
