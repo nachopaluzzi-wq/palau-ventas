@@ -836,7 +836,7 @@ async function loadCloses(){
  say('Cargando cierres…');
  try{
   let q=sb.from('audit_daily_closes').select('*,audit_reconciliation_items(*)').order('operational_date',{ascending:false}).limit(250),
-   j=sb.from('audit_spanish_imports').select('operational_day,jornada,money_unit,summary,summary_total_sales_cents,summary_total_to_invoice_cents,status').eq('status','IMPORTED').eq('jornada','CIERRE_FINAL').order('operational_day',{ascending:false}).order('received_at',{ascending:false}).limit(250);
+   j=sb.from('audit_spanish_imports').select('operational_day,jornada,money_unit,summary,summary_total_sales_cents,summary_total_to_invoice_cents,status,source_filename,matched_close_id').eq('status','IMPORTED').eq('jornada','CIERRE_FINAL').order('operational_day',{ascending:false}).order('received_at',{ascending:false}).limit(250);
   if(start){q=q.gte('operational_date',start);j=j.gte('operational_day',start)}
   if(end){q=q.lte('operational_date',end);j=j.lte('operational_day',end)}
   const [r,ir]=await Promise.all([q,j]);
@@ -847,7 +847,7 @@ async function loadCloses(){
    const m=cls[0].operational_date.slice(0,7);
    from.value=m+'-01';to.value=m+'-'+String(new Date(Number(m.slice(0,4)),Number(m.slice(5,7)),0).getDate()).padStart(2,'0');
   }
-  cierreImported=ir.error?[]:(ir.data||[]).filter((j,i,list)=>list.findIndex(x=>x.operational_day===j.operational_day)===i);
+  cierreImported=ir.error?[]:(ir.data||[]);
   renderCloses();dashboard();say(ir.error?'No se pudo consultar el POS. Los cierres de caja están disponibles.':'');
  }catch(e){
   if(id!==closeReadVersion)return;
@@ -867,15 +867,30 @@ function auditCloseMoneyField(x){
  if(typeof x!=='number'&&typeof x!=='string'||typeof x==='string'&&!x.trim())return null;
  const n=Number(x);return Number.isFinite(n)?n:null;
 }
+function auditCloseFindPos(c){
+ const day=cierreImported.filter(x=>x.operational_day===c.operational_date);
+ return day.find(x=>x.matched_close_id&&x.matched_close_id===c.id)||
+  day.find(x=>x.source_filename&&x.source_filename===c.source_filename)||day[0];
+}
 function auditClosePosComparison(c,imp){
- const gross=auditCloseMoneyField(c.total_sales),tips=auditCloseMoneyField(c.digital_tip)??0,net=gross==null?null:gross-tips;
+ const stored=auditCloseMoneyField(c.total_sales),tips=auditCloseMoneyField(c.digital_tip)??0;
  const saleCents=auditCloseMoneyField(imp?.summary_total_sales_cents);
  const rawPaid=auditCloseMoneyField(imp?.summary?.kpis?.total_cobrado);
  const jsonSale=saleCents==null?null:saleCents/100;
  const jsonPaid=rawPaid==null?null:imp?.money_unit==='ARS_CENTS'?rawPaid/100:imp?.money_unit==='ARS'?rawPaid:null;
  const delta=(p,a)=>p==null||a==null?null:(Math.round(p*100)-Math.round(a*100))/100;
+ const exactJSON=/[.]json$/i.test(c.source_filename||'')&&imp?.source_filename===c.source_filename&&
+    (!imp.matched_close_id||imp.matched_close_id===c.id);
+ const tipRaw=auditCloseMoneyField(imp?.summary?.kpis?.propinas);
+ const jsonTips=tipRaw==null?null:imp?.money_unit==='ARS_CENTS'?tipRaw/100:imp?.money_unit==='ARS'?tipRaw:null;
+ // A close imported from this exact JSON can store sales net of digital tips.
+ // Normalize only when the archive proves both totals and the independent tip field.
+ const netStored=exactJSON&&tips>0&&delta(jsonSale,stored)===0&&delta(jsonTips,tips)===0&&delta(jsonPaid,stored+tips)===0;
+ const gross=stored==null?null:(netStored?stored+tips:stored);
+ const net=stored==null?null:(netStored?stored:stored-tips);
  const saleDelta=delta(jsonSale,net),grossDelta=delta(jsonPaid,gross);
- return {gross,tips,net,jsonSale,jsonPaid,saleDelta,grossDelta,flag:!!(saleDelta||grossDelta)};
+ const taxPending=exactJSON&&auditCloseMoneyField(c.total_to_invoice)===0&&auditCloseMoneyField(imp?.summary_total_to_invoice_cents)==null&&!c.source_text;
+ return {gross,tips,net,jsonSale,jsonPaid,saleDelta,grossDelta,netStored,taxPending,posAvailable:jsonSale!=null||jsonPaid!=null,flag:!!(saleDelta||grossDelta)};
 }
 function auditClosePhysicalDiff(c){
  const expected=auditCloseMoneyField(c.expected_cash),reviewed=auditCloseMoneyField(c.reconciled_actual_cash);
@@ -884,24 +899,27 @@ function auditClosePhysicalDiff(c){
 }
 function auditClosePosDetail(id){
  const c=cls.find(x=>x.id===id);if(!c)return;
- const imp=cierreImported.find(x=>x.operational_day===c.operational_date);
+ const imp=auditCloseFindPos(c);
  if(!imp)return A('No hay un paquete POS para este cierre.');
  const p=auditClosePosComparison(c,imp);
  const show=n=>n==null?'—':money(n);
  const row=(name,close,pos,diff)=>'<tr><td>'+name+'</td><td>'+show(close)+'</td><td>'+show(pos)+'</td><td'+(diff?' class="bad"':'')+'>'+show(diff)+'</td></tr>';
  const tipOnly=!!p.saleDelta&&!!p.grossDelta&&Math.abs(p.saleDelta-p.tips)<.005&&Math.abs(p.grossDelta-p.tips)<.005;
  M('<h3>Comparar con POS · '+fmt(c.operational_date)+'</h3>'+
+ (p.netStored?'<p class="small ok">Ventas y cobros coinciden con el POS.</p>':'')+
  '<div class="table"><table><tr><th>Concepto</th><th>Cierre</th><th>POS</th><th>POS − cierre</th></tr>'+
  row('Venta sin propina',p.net,p.jsonSale,p.saleDelta)+row('Total cobrado',p.gross,p.jsonPaid,p.grossDelta)+'</table></div>'+
- (tipOnly?'<p class="small">La diferencia coincide con la propina digital ('+money(p.tips)+'). Revisá si el total del cierre la incluyó.</p>':'')+
+ (p.netStored?'<p class="small muted">Propina digital: '+money(p.tips)+'. Se suma al cobro, no a las ventas.</p>':tipOnly?'<p class="small">La diferencia coincide con la propina digital ('+money(p.tips)+'). Revisá si el total del cierre la incluyó.</p>':'')+
+ (p.taxPending?'<p class="small muted">Importe a facturar: pendiente de verificar.</p>':'')+
  '<div class="small muted">Diferencia de efectivo: '+show(auditClosePhysicalDiff(c))+' · se revisa en «Conciliar caja».</div>');
 }
 function renderCloses(){
  const start=from?.value||localISODate().slice(0,7)+'-01',end=to?.value||localISODate();
  const rows=cls.filter(c=>c.operational_date>=start&&c.operational_date<=end);
- const enriched=rows.map(c=>({c,...auditClosePosComparison(c,cierreImported.find(x=>x.operational_day===c.operational_date))}));
+ const enriched=rows.map(c=>({c,...auditClosePosComparison(c,auditCloseFindPos(c))}));
  const totalGeneral=enriched.reduce((a,x)=>a+x.gross,0);
  const invoicing=descontarYaFacturado(rows.reduce((a,c)=>a+Number(c.total_to_invoice||0),0),start,end);
+ const taxPending=enriched.filter(x=>x.taxPending).length;
  const differences=rows.reduce((a,c)=>a+(auditClosePhysicalDiff(c)??0),0);
  const bad=enriched.filter(x=>x.flag);
  const recentClose=enriched[0]||null;
@@ -909,16 +927,16 @@ function renderCloses(){
  const summary='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin:8px 0 18px">'+
   box('TOTAL GENERAL DEL PERÍODO',totalGeneral,'Incluye propinas · coincide con el cierre')+
   
-  box('TOTAL A FACTURAR',invoicing,start.split('-').reverse().join('/')+' al '+end.split('-').reverse().join('/'))+
+  box('TOTAL A FACTURAR',invoicing,taxPending?taxPending+' cierre(s) sin importe confirmado':start.split('-').reverse().join('/')+' al '+end.split('-').reverse().join('/'))+
   box('Diferencia de caja',differences,'Efectivo contado menos efectivo esperado')+'</div>';
  const warning=bad.length?'<div class="card" style="border:2px solid #b45309;background:#fffbeb;color:#78350f"><b>Diferencia con POS · '+bad.length+' día(s)</b></div>':'';
- const day=recentClose?'<div class="card" style="margin:0 0 14px"><div class="row between"><div><b>Último cierre · '+fmt(recentClose.c.operational_date)+'</b><div class="small muted">Total general '+money(recentClose.gross)+'</div><div class="small muted">Venta sin propinas '+money(recentClose.net)+' · propinas '+money(recentClose.tips)+'</div></div><div class="right"><div class="small muted">A facturar del día</div><b style="font-size:19px">'+money(recentClose.c.total_to_invoice)+'</b></div></div></div>':'';
+ const day=recentClose?'<div class="card" style="margin:0 0 14px"><div class="row between"><div><b>Último cierre · '+fmt(recentClose.c.operational_date)+'</b><div class="small muted">Total general '+money(recentClose.gross)+'</div><div class="small muted">Venta sin propinas '+money(recentClose.net)+' · propinas '+money(recentClose.tips)+'</div></div><div class="right"><div class="small muted">A facturar del día</div><b style="font-size:19px">'+(recentClose.taxPending?'Pendiente':money(recentClose.c.total_to_invoice))+'</b></div></div></div>':'';
  const lines=enriched.map(x=>{
   const c=x.c,d=auditClosePhysicalDiff(c),color=d==null?'muted':d?'bad':'ok';
-  const reconciliation=x.flag?'<button type="button" onclick="auditClosePosDetail(\''+c.id+'\')">Comparar con POS</button>':'';
+  const reconciliation=x.posAvailable?'<button type="button" onclick="auditClosePosDetail(\''+c.id+'\')">Comparar con POS</button>':'';
   const desc='<div class="small muted">Propinas digitales: '+money(x.tips)+'</div>';
   return '<tr><td>'+fmt(c.operational_date)+'</td><td><b>'+money(x.gross)+'</b>'+desc+'</td>'+
-   '<td><b>'+money(c.total_to_invoice)+'</b></td>'+
+   '<td><b>'+(x.taxPending?'Pendiente':money(c.total_to_invoice))+'</b></td>'+
    '<td class="'+color+'">'+(d==null?'—':money(d))+'</td>'+
    '<td><button onclick="reconcile(\''+c.id+'\')">Conciliar caja</button>'+reconciliation+'</td></tr>';
  });
