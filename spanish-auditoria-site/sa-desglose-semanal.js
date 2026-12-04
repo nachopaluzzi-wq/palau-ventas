@@ -57,7 +57,8 @@
     const roster=(ctx.shifts||ss()).filter(s=>s.employee_id===w.employee_id);
     const entries=(ctx.entries||ts()).filter(t=>t.employee_id===w.employee_id&&!t.is_test);
     const overrides=(ctx.overrides||os()).filter(o=>o.employee_id===w.employee_id);
-    const advance=w.calculation_version==='v3-sunday-advance';
+    const friday=w.calculation_version==='v4-friday-sunday-advance';
+    const advance=friday||w.calculation_version==='v3-sunday-advance';
     const historic=w.status==='PAID'&&(w.source_mode==='LEGACY_CONFIRM'||w.period_end<move(today,-45))&&!entries.some(t=>t.work_date>=w.period_start&&t.work_date<=w.period_end);
     if(!validDate(w.period_start)||!validDate(w.period_end)||historic)return [];
     const days=[];
@@ -67,12 +68,16 @@
       const shift=roster.find(s=>Number(s.iso_weekday)===weekday(r.d));
       const marks=entries.filter(t=>t.work_date===r.d).sort((a,b)=>String(a.clock_in_at||'').localeCompare(String(b.clock_in_at||'')));
       const ov=overrides.find(o=>o.work_date===r.d);
-      const [tone,label]=status(r.d,marks,ov,shift,{today,now,advance:r.advance,prior:r.prior});
+      const good=t=>complete(t)&&!auto(t)&&['EMPLOYEE','ADMIN'].includes(t.close_source)&&
+        ['AUTO_OK','AUTO_NO_EXTRA','APPROVED','NO_SCHEDULE'].includes(t.review_status)&&
+        !['MISSING_CLOCK_OUT','ASSUMED_MISSING_PUNCH'].includes(t.anomaly_code);
+      const fridayAdvance=friday&&r.d===(w.pay_date||move(w.period_end,-2))&&!!planned(r.d,shift)&&!absent(ov)&&(!marks.length||!marks.every(good));
+      const [tone,label]=status(r.d,marks,ov,shift,{today,now,advance:r.advance||(fridayAdvance&&!marks.length),prior:r.prior});
       const actual=marks.filter(t=>!auto(t));
       const safe=actual.filter(complete);
       const accepted=(tone==='green'||tone==='blue')&&!absent(ov);
       const hours=accepted&&!r.prior&&safe.length?hrs(safe.reduce((sum,t)=>sum+mins(t.worked_minutes??((Date.parse(t.clock_out_at)-Date.parse(t.clock_in_at))/60000)),0)):'';
-      let when=r.advance?planned(r.d,shift):absent(ov)?'':actual.map(t=>{
+      let when=r.advance||fridayAdvance?planned(r.d,shift):absent(ov)?'':actual.map(t=>{
         const a=time(t.clock_in_at),b=time(t.clock_out_at);
         return a||b?(a||'—')+'–'+(b||'—')+(b&&dates.format(new Date(t.clock_out_at))!==r.d?' +1':''):'';
       }).filter(Boolean).join(' · ');
@@ -86,7 +91,7 @@
         }
       }
       if(!when)when='';
-      return {...r,tone,label,when,hours,paidExtra};
+      return {...r,tone,label,when,hours,paidExtra,fridayAdvance};
     });
   }
   function content(w){
@@ -94,7 +99,7 @@
     const totals=[['Habituales',hrs(Number(w.regular_hours||0)*60)],['Trabajadas',hrs(w.worked_minutes)],['Extras',hrs(w.overtime_minutes??w.extra_minutes)],['Ausencia',hrs(w.absence_minutes)]];
     return '<section class="sa-week-content" aria-label="Desglose semanal"><div class="sa-week-totals">'+
       totals.map(([label,value])=>'<div><span>'+label+'</span><strong>'+value+'</strong></div>').join('')+'</div>'+
-      (rows.length?'<div class="sa-week-days">'+rows.map(r=>'<div class="sa-week-row sa-week-'+r.tone+(r.prior?' sa-week-prior':'')+'"><time datetime="'+r.d+'">'+date(r.d)+'</time><div class="sa-week-when">'+escape(r.when)+(r.prior?'<small>Solo extra</small>':'')+'</div><div class="sa-week-status"><span>'+r.label+'</span>'+(r.hours||r.paidExtra?'<b>'+escape(r.hours||(r.paidExtra+' extra'))+'</b>':'')+'</div></div>').join('')+'</div>':'<p class="sa-week-empty">Sin detalle diario disponible para este período.</p>')+'</section>';
+      (rows.length?'<div class="sa-week-days">'+rows.map(r=>'<div class="sa-week-row sa-week-'+r.tone+(r.prior?' sa-week-prior':'')+'"><time datetime="'+r.d+'">'+date(r.d)+'</time><div class="sa-week-when">'+escape(r.when)+(r.prior?'<small>Solo extra</small>':r.fridayAdvance&&r.tone!=='neutral'?'<small>Habitual adelantado</small>':'')+'</div><div class="sa-week-status"><span>'+r.label+'</span>'+(r.hours||r.paidExtra?'<b>'+escape(r.hours||(r.paidExtra+' extra'))+'</b>':'')+'</div></div>').join('')+'</div>':'<p class="sa-week-empty">Sin detalle diario disponible para este período.</p>')+'</section>';
   }
   let dialog;
   function open(id){

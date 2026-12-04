@@ -3804,7 +3804,10 @@ function employeeDebt(eid){return openAdvances(eid).reduce((s,x)=>s+Number(x.bal
 function employeeScheduleCount(eid){return schedules.filter(x=>x.employee_id===eid&&x.active).length}
 function employeeHasPin(eid){return employeeAccess.some(x=>x.employee_id===eid&&x.active)}
 function employeeTimeDebt(eid){return Number(timeDebts.find(x=>x.employee_id===eid)?.open_minutes||0)}
-function payrollReviewCount(w){return timeEntries.filter(t=>t.employee_id===w.employee_id&&t.work_date>=w.period_start&&t.work_date<=w.period_end&&t.review_status==='REVIEW').length}
+function payrollReviewCount(w){
+ if(w.calculation_version==='v4-friday-sunday-advance')return Math.max(0,Number(w.review_count||0));
+ return (timeEntries||[]).filter(t=>!t.is_test&&t.employee_id===w.employee_id&&t.work_date>=w.period_start&&t.work_date<=w.period_end&&t.review_status==='REVIEW').length
+}
 function relevantOpenPayroll(eid){
  const today=localISODate();
  const pending=weeklyPayrolls.filter(w=>w.employee_id===eid&&(w.status==='OPEN'||w.status==='DUE')&&
@@ -4696,7 +4699,7 @@ function payrollDetail(id){
   action='<div class="calc small">Liquidación histórica. Sólo consulta.</div>';
  }else if(ready){
   action=(w.status==='OPEN'?'<div class="small muted" style="margin:8px 0">Pago previsto '+fmt(w.pay_date)+' · registralo únicamente si ya se pagó.</div>':'')+
-   (reviews.length?'<div class="small warn" style="margin:8px 0">'+reviews.length+' fichaje(s) por revisar; controlá el detalle antes de confirmar.</div>':'')+
+   (payrollReviewCount(w)?'<div class="small warn" style="margin:8px 0">'+payrollReviewCount(w)+' fichaje(s) por revisar; controlá el detalle antes de confirmar.</div>':'')+
    loanInput+
    '<div id="wpCalc" data-id="'+esc(w.id)+'" class="calc" style="padding:12px;margin:10px 0"></div>'+
    '<button id="wpSave" class="primary" style="width:100%;min-height:58px;font-size:17px;font-weight:800" data-id="'+esc(w.id)+'" onclick="markWeeklyPayrollPaid(this.dataset.id)">Liquidar y registrar pago</button>'+
@@ -7274,7 +7277,7 @@ function weeklyPayCalc(){
  const extraPay=Math.round(minutes/60*Number(w.hourly_rate||0)*100)/100,gross=Number(w.base_amount||0)+extraPay-Number(w.other_discounts||0);
  const loans=openAdvances(w.employee_id),alloc=payrollAdvanceAllocations('.wpAdvanceAmount',loans);
  let error=!valid?'Ingresá horas extra válidas (0 a 48).':alloc.error;
- const reviewCount=Array.isArray(timeEntries)?timeEntries.filter(t=>String(t.employee_id||'')===String(w.employee_id||'')&&String(t.work_date||'')>=String(w.period_start||'')&&String(t.work_date||'')<=String(w.period_end||'')&&String(t.review_status||'')==='REVIEW').length:0;
+ const reviewCount=payrollReviewCount(w);
  if(!error&&reviewCount>0)error='No se puede liquidar: hay '+reviewCount+' fichaje(s) en revisión dentro del período.';
  if(!error&&alloc.total>gross+.009)error='La suma de descuentos supera el sueldo disponible.';
  const used=new Map(alloc.allocations.map(x=>[String(x.advance_id),Number(x.amount||0)]));

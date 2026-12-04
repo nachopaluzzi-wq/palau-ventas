@@ -33,7 +33,8 @@
       return out('Posible doble toque',entry,slot.out);
     return {kind:'manual',label:'Horario distinto del turno',in:null,out:null};
   }
-  const advancesSunday=w=>w?.calculation_version==='v3-sunday-advance';
+  const advancesFriday=w=>w?.calculation_version==='v4-friday-sunday-advance';
+  const advancesSunday=w=>advancesFriday(w)||w?.calculation_version==='v3-sunday-advance';
   const isPriorReal=t=>!!(t?.clock_in_at&&t?.clock_out_at)&&!t.auto_closed&&['EMPLOYEE','ADMIN'].includes(t.close_source)&&
     ['AUTO_OK','AUTO_NO_EXTRA','APPROVED','NO_SCHEDULE','REJECTED'].includes(t.review_status)&&
     !['MISSING_CLOCK_OUT','ASSUMED_MISSING_PUNCH'].includes(code(t));
@@ -60,6 +61,7 @@
         if(override?.status==='ABSENT')continue;
         const weekday=new Date(day+'T12:00Z').getUTCDay()||7;
         const s=schedulesBy.get(e.id+'|'+weekday);
+        if(advancesFriday(w)&&day===w.pay_date&&s)continue;
         const marks=times.filter(t=>t.employee_id===e.id&&t.work_date===day&&!t.is_test);
         const slot=shiftTimes(day,s,marks.length===1?marks[0]:null);
         if(day===today&&(!slot||ms(slot.out)>now.getTime()))continue;
@@ -96,7 +98,7 @@
     const advance=w&&advancesSunday(w)&&!window.saPayrollWeek?'<p class="sa-quick-notice">'+esc(fmtDate(w.period_end))+' · habitual adelantado</p>':'';
     const week=w&&window.saPayrollWeek?window.saPayrollWeek.content(w):'';
     const today=localDay(),times=typeof timeEntries==='undefined'?[]:timeEntries||[],os=typeof attendanceOverrides==='undefined'?[]:attendanceOverrides||[];
-    const waiting=w&&advancesSunday(w)&&w.pay_date===today&&!rows.some(r=>r.day===today)&&
+    const waiting=w&&advancesSunday(w)&&!advancesFriday(w)&&w.pay_date===today&&!rows.some(r=>r.day===today)&&
       !times.some(t=>t.employee_id===w.employee_id&&t.work_date===today&&!t.is_test&&t.clock_out_at)&&
       !os.some(o=>o.employee_id===w.employee_id&&o.work_date===today&&o.status==='ABSENT');
     const pending=waiting?'<p class="sa-quick-notice">Hoy · falta cerrar el turno</p>':'';
