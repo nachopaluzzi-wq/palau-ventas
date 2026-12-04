@@ -4,7 +4,7 @@
   const ZONE='America/Argentina/Buenos_Aires';
   const clock=new Intl.DateTimeFormat('es-AR',{timeZone:ZONE,hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
-  const fmtDate=s=>s.split('-').reverse().join('/');
+  const fmtDate=s=>window.saPayrollWeek?.date(s)||['Dom','Lu','Ma','Mié','Jue','Vie','Sáb'][new Date(s+'T12:00Z').getUTCDay()]+' '+s.slice(8,10)+'/'+s.slice(5,7);
   const fmtTime=s=>s?clock.format(new Date(s)):'Sin marca';
   const localDay=(s=new Date())=>new Intl.DateTimeFormat('sv-SE',{timeZone:ZONE,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(s));
   const ms=s=>Date.parse(s);
@@ -83,7 +83,8 @@
   }
   function card(row){
     const key=encodeURIComponent(row.key), can=row.p.kind!=='manual';
-    return '<article class="sa-quick-card"><div class="sa-quick-cardtop"><div><strong>'+esc(row.e.name)+'</strong><span>'+fmtDate(row.day)+' · '+(row.prior?'Solo extra · ':'')+esc(row.p.label)+'</span></div>'+
+    const tone=!row.t&&!['Más de un fichaje'].includes(row.p.label)||row.t?.auto_closed||row.t?.close_source==='AUTO'||/^ASSUMED/.test(code(row.t))?'red':'yellow';
+    return '<article class="sa-quick-card sa-week-'+tone+'"><div class="sa-quick-cardtop"><div><strong>'+esc(row.e.name)+'</strong><span>'+fmtDate(row.day)+' · '+(row.prior?'Solo extra · ':'')+esc(row.p.label)+'</span></div>'+
       (can?'<label class="sa-quick-check"><input type="checkbox" data-sa-check="'+key+'" aria-label="Seleccionar '+esc(row.e.name)+' '+fmtDate(row.day)+'" '+(selected.has(row.key)?'checked':'')+'><span>Seleccionar</span></label>':'')+'</div>'+
       '<p>'+esc(reviewText(row))+'</p><div class="sa-quick-row">'+(can?'<button type="button" class="sa-quick-primary" data-sa-action="turno" data-sa-key="'+key+'">Habitual</button>':'')+
       (row.canAbsent?'<button type="button" data-sa-action="ausencia" data-sa-key="'+key+'">Ausencia</button>':'')+
@@ -92,7 +93,8 @@
   function render(message=''){
     const n=selected.size;
     const w=filterPayroll?payrolls().find(p=>p.id===filterPayroll):null;
-    const advance=w&&advancesSunday(w)?'<p class="sa-quick-notice">Domingo '+esc(fmtDate(w.period_end))+' · habitual adelantado</p>':'';
+    const advance=w&&advancesSunday(w)&&!window.saPayrollWeek?'<p class="sa-quick-notice">'+esc(fmtDate(w.period_end))+' · habitual adelantado</p>':'';
+    const week=w&&window.saPayrollWeek?window.saPayrollWeek.content(w):'';
     const today=localDay(),times=typeof timeEntries==='undefined'?[]:timeEntries||[],os=typeof attendanceOverrides==='undefined'?[]:attendanceOverrides||[];
     const waiting=w&&advancesSunday(w)&&w.pay_date===today&&!rows.some(r=>r.day===today)&&
       !times.some(t=>t.employee_id===w.employee_id&&t.work_date===today&&!t.is_test&&t.clock_out_at)&&
@@ -100,7 +102,7 @@
     const pending=waiting?'<p class="sa-quick-notice">Hoy · falta cerrar el turno</p>':'';
     dialog.innerHTML='<header class="sa-quick-head"><div><h2 id="sa-quick-title">Incidencias de fichaje</h2><p>'+rows.length+' '+(rows.length===1?'día para revisar':'días para revisar')+'</p></div><button type="button" class="sa-quick-close" data-sa-action="cerrar" aria-label="Cerrar">×</button></header>'+
       advance+pending+(message?'<p class="sa-quick-notice" role="status">'+esc(message)+'</p>':'')+
-      '<div class="sa-quick-content">'+(rows.length?rows.map(card).join(''):'<p class="sa-quick-empty">No hay incidencias de días cerrados en los períodos pendientes.</p>')+'</div>'+
+      '<div class="sa-quick-content">'+(rows.length?rows.map(card).join(''):'<p class="sa-quick-empty">No hay incidencias de días cerrados en los períodos pendientes.</p>')+week+'</div>'+
       '<footer class="sa-quick-footer"><button type="button" class="sa-quick-primary" data-sa-action="lote" '+(n?'':'disabled')+'>Confirmar selección'+(n?' ('+n+')':'')+'</button></footer>';
   }
   function ask(arr,mode){
@@ -247,7 +249,8 @@
     const id=el.dataset.v5Open;
     if(id){
       const w=payrolls().find(p=>p.id===id);
-      if(!w||!advancesSunday(w)||w.status==='PAID'||!(Number(w.unresolved_count)>0))return;
+      if(!w||w.status==='PAID'||!(Number(w.unresolved_count)>0))return;
+      if(!advancesSunday(w)&&!getRows().some(r=>r.payrollId===id))return;
     }
     e.preventDefault();e.stopImmediatePropagation();open(id||null);
   },true);

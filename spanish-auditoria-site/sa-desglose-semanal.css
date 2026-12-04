@@ -1,0 +1,32 @@
+#sa-week-dialog{border:1px solid #d4ddd9;border-radius:17px;padding:0;width:min(520px,calc(100vw - 20px));max-height:calc(100dvh - 22px);max-width:none;background:#fffdf9;color:#172b25;box-sizing:border-box;overflow:auto}
+#sa-week-dialog::backdrop{background:rgba(15,28,24,.47)}
+#sa-week-dialog>header{position:sticky;top:0;z-index:1;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 13px;background:#fffdf9;border-bottom:1px solid #e1e7e2}
+#sa-week-dialog>header h2{margin:0;font-size:21px;line-height:1.15}
+#sa-week-dialog>header p{margin:3px 0 0;font-size:13px;color:#465c54}
+#sa-week-dialog>header button{min-height:44px;min-width:44px;padding:0;font-size:22px}
+.sa-week-content{min-width:0;margin:6px 0 9px;font-size:13px;color:#172b25}
+#sa-week-dialog .sa-week-content{margin:8px 10px 12px}
+.sa-week-totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-bottom:7px}
+.sa-week-totals>div{border:1px solid #dfe5e0;border-radius:8px;padding:5px 3px;text-align:center;background:#fafcf9}
+.sa-week-totals span,.sa-week-totals strong{display:block;overflow-wrap:anywhere}
+.sa-week-totals span{font-size:10px;color:#435850}
+.sa-week-totals strong{font-size:clamp(12px,3.9vw,16px);font-variant-numeric:tabular-nums}
+.sa-week-days{display:grid;gap:3px}
+.sa-week-row{--tone:#687c73;--pale:#f4f6f4;color:#213b30;padding:5px 6px;border:1px solid #e2e8e4;border-inline-start:4px solid var(--tone);background:var(--pale);border-radius:7px;display:grid;grid-template-columns:minmax(0,67px) minmax(0,1fr) minmax(0,99px);gap:4px;align-items:center;min-height:31px;box-sizing:border-box}
+.sa-week-row time,.sa-week-when{font-variant-numeric:tabular-nums}
+.sa-week-row time{font-size:12px;font-weight:750}
+.sa-week-when{font-size:12px;overflow-wrap:anywhere}
+.sa-week-when small{display:block;font-size:10px;color:#486055}
+.sa-week-status{text-align:right;line-height:1.15}
+.sa-week-status span{display:block;color:var(--tone);font-size:11px;font-weight:750;overflow-wrap:anywhere}
+.sa-week-status b{display:block;font-size:12px;margin-top:2px}
+.sa-week-prior{margin-top:3px}
+.sa-week-green{--tone:#17653d;--pale:#edf8ef}
+.sa-week-yellow{--tone:#775100;--pale:#fff6d7}
+.sa-week-red{--tone:#992f38;--pale:#fff0ef}
+.sa-week-blue{--tone:#174f97;--pale:#edf4ff}
+.sa-week-empty{padding:7px;color:#465c54;margin:0}
+#payTable .sa-week-actions{display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end}
+#payTable .sa-week-open{white-space:nowrap}
+#sa-quick-attendance .sa-quick-card.sa-week-red,#sa-quick-attendance .sa-quick-card.sa-week-yellow{border-inline-start:4px solid var(--tone);background:var(--pale)}
+#sa-quick-attendance .sa-quick-week{margin-inline:auto}
