@@ -115,3 +115,14 @@
 .vista-directa body #app .sd-tool-entry + .sd-tool-entry {border-top:1px solid var(--sd-stroke)!important}
 
 .vista-directa body #app #p-sueldos:has(.v5-head) > .section-title {display:flex!important}
+
+/* Los datos técnicos de cada producto acompañan el modo Información, no la búsqueda. */
+.vista-directa #app .sd-item-list:not(.sd-item-meta) .itemtrack-row small {display:none!important}
+.vista-directa #app .sd-item-list .itemtrack-row {padding-block:6px!important;min-height:36px;gap:8px}
+.vista-directa #app .sd-item-list :is(.itemtrack-row b,.itemtrack-row small) {overflow-wrap:anywhere}
+.vista-directa #app [data-direct="info-items"] {margin-block:1px 3px}
+.vista-directa #app [data-direct="info-items"] .sd-disclosure-content {padding:0 5px 7px}
+.vista-directa #app [data-direct="info-items"] .sd-disclosure-content p {margin:3px 0}
+
+.vista-directa .sd-provisional {display:block;font-size:11px;color:var(--ed-warn)}
+.vista-directa .sd-item-meta .sd-provisional {display:none}

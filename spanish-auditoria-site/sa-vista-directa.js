@@ -175,7 +175,12 @@
     call(p,t,'Cargar factura', () => { if (typeof billingForm === 'function') billingForm(); });
     const months = find(p,'#billMonths');
     const about = all(months,':scope > p.small.muted,:scope > div.small.muted,:scope > button[onclick="billingLegacyForm()"]');
-    disclosure(months || p,'info-iva','Información',about);
+    about.forEach(n => {
+      const text=n.textContent.trim();
+      if (text.startsWith('Comprobantes individuales.')) label(n,'Caja descuenta el total facturado. La deuda toma solo el IVA discriminado.');
+      if (text.startsWith('Los resúmenes mensuales anteriores')) label(n,'El histórico no vuelve a descontarse ni genera deuda.');
+    });
+    disclosure(months || p,'info-iva','Información',about,'before',find(months,':scope > table,:scope > .table'));
     find(p,'#billKpis')?.classList.add('sd-kpis');
   }
   function personal() {
@@ -204,7 +209,33 @@
       if (extras?.querySelector('b')?.textContent && find(r,'.sa-v5-overtime')) r.classList.add('sd-has-extras');
     }
   }
+  function itemInformation() {
+    const daily=find(app,'#itemTrackerRoot');
+    const monthly=find(app,'#monthlyItemsContent');
+    for (const [host,list,monthlyMode] of [[daily,'#itemTrackerLines',false],[monthly,'#monthlyItemsRows',true]]) {
+      if (!host || !find(host,list)) continue;
+      const metadata=monthlyMode?[
+        ...all(host,':scope > .calc > .small.muted').filter(n=>/pedidos cobrados|días definitivos/.test(n.textContent)),
+        ...all(host,':scope > p.itemtrack-muted').filter(n=>/^Los combos/.test(n.textContent))
+      ]:[
+        ...all(host,':scope > .itemtrack-muted').filter(n=>/^(Jornada operativa|Última recepción:|Archivo definitivo:|Los combos)|renglones de producto distintos/.test(n.textContent)),
+        ...all(host,':scope > div:has(> .itemtrack-stamp) > .itemtrack-muted').filter(n=>/Cierre final del POS|Acumulado de pedidos cobrados/.test(n.textContent))
+      ];
+      const info=disclosure(host,'info-items','Información',metadata,'before',find(host,list));
+      if (!info) continue;
+      const rows=find(host,list);
+      rows.classList.add('sd-item-list');
+      if (monthlyMode) for (const n of all(rows,'.itemtrack-row small')) {
+        const provisional=(n.textContent.match(/ · ([0-9.,]+) provisional\(es\)$/)||[])[1];
+        const dest=n.parentElement; if (provisional&&!find(dest,'.sd-provisional')) dest.append(make('span','sd-provisional',provisional+' prov.'));
+      }
+      const show=()=>rows.classList.toggle('sd-item-meta',info.open);
+      if (!info.dataset.directBound) {info.dataset.directBound='1';info.addEventListener('toggle',show);}
+      show();
+    }
+  }
   function other() {
+    itemInformation();
     for (const p of all(app,'main > :is(#p-compras,#p-item-tracker,#p-costos,#p-inventario)')) {
       const head = find(p,'.compras-head,.itemtrack-top,.costos-head,.inv-area > .row,.section-title');
       const texts = all(p,'.compras-head .compras-note,.itemtrack-page > .itemtrack-muted,.costos-page > .costos-note');
