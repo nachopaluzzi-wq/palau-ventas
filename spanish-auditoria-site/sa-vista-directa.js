@@ -74,8 +74,17 @@
       label(find(extra,':scope > summary'),'Más operaciones');
       transfer(find(extra,'.control-buttons') || extra,[find(buttons,'[data-control="credit"]')]);
     }
+    const itemEntry=find(p,'#itemTrackerEntry');
+    const itemShortcut=find(p,'#itemTrackerOpenBtn');
+    if (itemShortcut) {
+      itemShortcut.classList.remove('primary');
+      itemShortcut.classList.add('sd-items-shortcut');
+      label(itemShortcut,'Ítems vendidos');
+      transfer(buttons,[itemShortcut]);
+      itemEntry?.classList.add('sd-launch-moved');
+    }
     // Escoger por identificadores conocidos; mover los nodos conserva controles y sus eventos.
-    const primaryInfo = all(p, ':scope > #spanishFinance,:scope > #recent,:scope > #salesMonths,:scope > #spanishMiDia,:scope > #spanishIntegrity,:scope > #spanishOpsMonitor,:scope > #itemTrackerEntry,:scope > #costosEntry').filter(n => (n.id!=='recent'||n.textContent.trim())&&(n.id!=='salesMonths'||n.childElementCount));
+    const primaryInfo = all(p, ':scope > #spanishFinance,:scope > #recent,:scope > #salesMonths,:scope > #spanishMiDia,:scope > #spanishIntegrity,:scope > #spanishOpsMonitor,:scope > #costosEntry').filter(n => (n.id!=='recent'||n.textContent.trim())&&(n.id!=='salesMonths'||n.childElementCount));
     const more = all(p,':scope > #spanishRemitosControlEntry,:scope > #spanishWindowsManagerEntry,:scope > #spanishImportsEntry,:scope > #shiftAuditEntry,:scope > #comprasEntry,:scope > #invLaunch');
     if (extra && more.length) {
       let group = find(extra,':scope > .sd-tools');
@@ -83,7 +92,6 @@
       transfer(group, more.filter(usable));
     }
     for (const [entry,selector,text] of [
-      [find(p,'#itemTrackerEntry'),'#itemTrackerOpenBtn','Ítems vendidos'],
       [find(p,'#costosEntry'),'#costosOpenBtn','Consumo y precios'],
       [find(p,'#comprasEntry'),'#comprasOpenBtn','Pedidos a proveedores'],
       [find(p,'#invLaunch'),'#invOpenBtn','Inventario']
@@ -238,6 +246,7 @@
     itemInformation();
     for (const p of all(app,'main > :is(#p-compras,#p-item-tracker,#p-costos,#p-inventario)')) {
       const head = find(p,'.compras-head,.itemtrack-top,.costos-head,.inv-area > .row,.section-title');
+      if (p.id==='p-item-tracker') label(find(head,'h2'),'Ítems vendidos');
       const texts = all(p,'.compras-head .compras-note,.itemtrack-page > .itemtrack-muted,.costos-page > .costos-note');
       disclosure(head?.parentElement || p,'info-tools','Información',texts,'after',head);
     }

@@ -749,7 +749,7 @@ async function shiftAuditLoad(){
  shiftAuditRows=r.data||[];
  if(!shiftAuditRows.length){box.innerHTML='<div class="empty">Todavía no llegaron cierres por turno desde Sistema Spanish.</div>';return}
  const recs=shiftAuditRows.flatMap(x=>x.audit_shift_reconciliation||[]);
- const pending=recs.filter(x=>x.status==='PENDIENTE_COMPROBACION').length;
+ const pending=recs.filter(x=>x.status==='PENDIENTE_COMPROBACION').length+shiftAuditRows.filter(x=>!x.audit_shift_reconciliation?.length).length;
  const errors=recs.filter(x=>x.status==='ERROR_LOCALIZADO'||x.status==='DIFERENCIA_SIN_EXPLICACION').length;
  const ok=recs.filter(x=>x.status==='CONCILIADO').length;
  const summary='<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0 14px">'+
@@ -760,8 +760,8 @@ async function shiftAuditLoad(){
    const rs=x.audit_shift_reconciliation||[];
    const bad=rs.filter(r=>r.status==='ERROR_LOCALIZADO'||r.status==='DIFERENCIA_SIN_EXPLICACION').length;
    const pen=rs.filter(r=>r.status==='PENDIENTE_COMPROBACION').length;
-   const state=bad?'REVISAR':pen?'PENDIENTE':'CONCILIADO';
-   const cls=bad?'bad':pen?'muted':'ok';
+   const state=bad?'REVISAR':!rs.length||pen?'PENDIENTE':'CONCILIADO';
+   const cls=bad?'bad':!rs.length||pen?'muted':'ok';
    return '<tr><td>'+fmt(x.operational_day)+'</td><td>#'+Number(x.seq||1)+' · '+esc(String(x.kind||''))+'</td><td>'+esc(x.closed_by_name||'—')+'</td>'+
     '<td>'+shiftMoney(x.expected_cash_cents)+'</td><td>'+shiftMoney(x.cashier_counted_cents)+'</td>'+
     '<td><span class="'+cls+'">'+state+'</span></td><td><button onclick="shiftReconcile(\''+x.id+'\')">Auditar</button></td></tr>'
@@ -771,6 +771,7 @@ async function shiftAuditLoad(){
 function shiftReconcile(id){
  const x=shiftAuditRows.find(v=>v.id===id);if(!x)return A('No encontré el cierre.');
  const rs=[...(x.audit_shift_reconciliation||[])].sort((a,b)=>String(a.method).localeCompare(String(b.method)));
+ if(!rs.length){M('<h3>Auditar turno</h3><p class="small muted">Este cierre todavía no tiene medios para comprobar. No se marcó como conciliado.</p>');return}
  const expected=Number(x.expected_cash_cents||0), counted=Number(x.cashier_counted_cents||0);
  const formula='<div class="calc"><b>Efectivo del turno</b>'+
   '<div class="small" style="margin-top:6px">Salón efectivo '+shiftMoney(x.cash_sales_salon_cents)+' + PedidosYa efectivo '+shiftMoney(x.pya_cash_cents)+' − Vales '+shiftMoney(x.cash_vouchers_cents)+' = <b>'+shiftMoney(expected)+'</b></div>'+
@@ -826,31 +827,54 @@ async function shiftReconcileSave(id){
 }
 
 let cierreImported=[];
-async function loadCloses(){let q=sb.from('audit_daily_closes').select('*,audit_reconciliation_items(*)').order('operational_date',{ascending:false}).limit(250),j=sb.from('audit_spanish_imports').select('operational_day,jornada,summary,summary_total_sales_cents,summary_total_to_invoice_cents,status').eq('status','IMPORTED').eq('jornada','CIERRE_FINAL').order('operational_day',{ascending:false}).order('received_at',{ascending:false}).limit(250);if(from?.value){q=q.gte('operational_date',from.value);j=j.gte('operational_day',from.value)}if(to?.value){q=q.lte('operational_date',to.value);j=j.lte('operational_day',to.value)}const [r,ir]=await Promise.all([q,j]);if(r.error)return A(r.error.message);cls=r.data||[];if(!from?.value&&!to?.value&&cls.length){const m=cls[0].operational_date.slice(0,7);from.value=m+'-01';to.value=m+'-'+String(new Date(Number(m.slice(0,4)),Number(m.slice(5,7)),0).getDate()).padStart(2,'0');}cierreImported=ir.error?[]:(ir.data||[]).filter((j,i,list)=>list.findIndex(x=>x.operational_day===j.operational_day)===i);renderCloses();dashboard()}
+async function loadCloses(){let q=sb.from('audit_daily_closes').select('*,audit_reconciliation_items(*)').order('operational_date',{ascending:false}).limit(250),j=sb.from('audit_spanish_imports').select('operational_day,jornada,money_unit,summary,summary_total_sales_cents,summary_total_to_invoice_cents,status').eq('status','IMPORTED').eq('jornada','CIERRE_FINAL').order('operational_day',{ascending:false}).order('received_at',{ascending:false}).limit(250);if(from?.value){q=q.gte('operational_date',from.value);j=j.gte('operational_day',from.value)}if(to?.value){q=q.lte('operational_date',to.value);j=j.lte('operational_day',to.value)}const [r,ir]=await Promise.all([q,j]);if(r.error)return A(r.error.message);cls=r.data||[];if(!from?.value&&!to?.value&&cls.length){const m=cls[0].operational_date.slice(0,7);from.value=m+'-01';to.value=m+'-'+String(new Date(Number(m.slice(0,4)),Number(m.slice(5,7)),0).getDate()).padStart(2,'0');}cierreImported=ir.error?[]:(ir.data||[]).filter((j,i,list)=>list.findIndex(x=>x.operational_day===j.operational_day)===i);renderCloses();dashboard()}
 
 function effectiveDiff(c){
  return c.reconciled_cash_difference!=null ? +c.reconciled_cash_difference : +c.cash_difference||0
 }
 
 function descontarYaFacturado(monto,desde,hasta){return Math.max(0,Number(monto||0)-ivaExternalTotal(desde,hasta))}
+// Imported POS and recounted cash are separate checks. These helpers never write either source.
+function auditCloseMoneyField(x){
+ if(typeof x!=='number'&&typeof x!=='string'||typeof x==='string'&&!x.trim())return null;
+ const n=Number(x);return Number.isFinite(n)?n:null;
+}
+function auditClosePosComparison(c,imp){
+ const gross=auditCloseMoneyField(c.total_sales),tips=auditCloseMoneyField(c.digital_tip)??0,net=gross==null?null:gross-tips;
+ const saleCents=auditCloseMoneyField(imp?.summary_total_sales_cents);
+ const rawPaid=auditCloseMoneyField(imp?.summary?.kpis?.total_cobrado);
+ const jsonSale=saleCents==null?null:saleCents/100;
+ const jsonPaid=rawPaid==null?null:imp?.money_unit==='ARS_CENTS'?rawPaid/100:imp?.money_unit==='ARS'?rawPaid:null;
+ const delta=(p,a)=>p==null||a==null?null:(Math.round(p*100)-Math.round(a*100))/100;
+ const saleDelta=delta(jsonSale,net),grossDelta=delta(jsonPaid,gross);
+ return {gross,tips,net,jsonSale,jsonPaid,saleDelta,grossDelta,flag:!!(saleDelta||grossDelta)};
+}
+function auditClosePhysicalDiff(c){
+ const expected=auditCloseMoneyField(c.expected_cash),reviewed=auditCloseMoneyField(c.reconciled_actual_cash);
+ if(expected!=null&&reviewed!=null)return (Math.round(reviewed*100)-Math.round(expected*100))/100;
+ return auditCloseMoneyField(c.cash_difference);
+}
+function auditClosePosDetail(id){
+ const c=cls.find(x=>x.id===id);if(!c)return;
+ const imp=cierreImported.find(x=>x.operational_day===c.operational_date);
+ if(!imp)return A('No hay un paquete POS para este cierre.');
+ const p=auditClosePosComparison(c,imp);
+ const show=n=>n==null?'—':money(n);
+ const row=(name,close,pos,diff)=>'<tr><td>'+name+'</td><td>'+show(close)+'</td><td>'+show(pos)+'</td><td'+(diff?' class="bad"':'')+'>'+show(diff)+'</td></tr>';
+ const tipOnly=!!p.saleDelta&&!!p.grossDelta&&Math.abs(p.saleDelta-p.tips)<.005&&Math.abs(p.grossDelta-p.tips)<.005;
+ M('<h3>Comparar con POS · '+fmt(c.operational_date)+'</h3>'+
+ '<div class="table"><table><tr><th>Concepto</th><th>Cierre</th><th>POS</th><th>POS − cierre</th></tr>'+
+ row('Venta sin propina',p.net,p.jsonSale,p.saleDelta)+row('Total cobrado',p.gross,p.jsonPaid,p.grossDelta)+'</table></div>'+
+ (tipOnly?'<p class="small">La diferencia coincide con la propina digital ('+money(p.tips)+'). Revisá si el total del cierre la incluyó.</p>':'')+
+ '<div class="small muted">Diferencia de efectivo: '+show(auditClosePhysicalDiff(c))+' · se revisa en «Conciliar caja».</div>');
+}
 function renderCloses(){
  const start=from?.value||localISODate().slice(0,7)+'-01',end=to?.value||localISODate();
  const rows=cls.filter(c=>c.operational_date>=start&&c.operational_date<=end);
- const auditDay=c=>{
-  const gross=Number(c.total_sales||0),tips=Number(c.digital_tip||0),net=gross-tips;
-  const imp=cierreImported.find(x=>x.operational_day===c.operational_date);
-  const jsonSale=imp&&imp.summary_total_sales_cents!=null?Number(imp.summary_total_sales_cents)/100:null;
-  const rawPaid=imp?.summary?.kpis?.total_cobrado;
-  const jsonPaid=rawPaid==null?null:Number(rawPaid)/100;
-  const saleMismatch=jsonSale!=null&&Math.abs(net-jsonSale)>.009;
-  const grossMismatch=jsonPaid!=null&&Math.abs(gross-jsonPaid)>.009;
-  return {gross,tips,net,jsonSale,jsonPaid,saleMismatch,grossMismatch,flag:saleMismatch||grossMismatch,hasImport:!!imp};
- };
- const enriched=rows.map(c=>({c,...auditDay(c)}));
+ const enriched=rows.map(c=>({c,...auditClosePosComparison(c,cierreImported.find(x=>x.operational_day===c.operational_date))}));
  const totalGeneral=enriched.reduce((a,x)=>a+x.gross,0);
- const totalVenta=enriched.reduce((a,x)=>a+x.net,0);
  const invoicing=descontarYaFacturado(rows.reduce((a,c)=>a+Number(c.total_to_invoice||0),0),start,end);
- const differences=rows.reduce((a,c)=>a+effectiveDiff(c),0);
+ const differences=rows.reduce((a,c)=>a+(auditClosePhysicalDiff(c)??0),0);
  const bad=enriched.filter(x=>x.flag);
  const recentClose=enriched[0]||null;
  const box=(name,amount,sub)=>'<div class="card" style="margin:0;min-width:0"><div class="small muted">'+name+'</div><div style="font-size:clamp(18px,3.6vw,24px);font-weight:800;margin:7px 0 3px">'+money(amount)+'</div><div class="small muted">'+sub+'</div></div>';
@@ -858,19 +882,19 @@ function renderCloses(){
   box('TOTAL GENERAL DEL PERÍODO',totalGeneral,'Incluye propinas · coincide con el cierre')+
   
   box('TOTAL A FACTURAR',invoicing,start.split('-').reverse().join('/')+' al '+end.split('-').reverse().join('/'))+
-  box('Diferencia de caja',differences,'Diferencias registradas en cierres')+'</div>';
- const warning=bad.length?'<div class="card" style="border:2px solid #b45309;background:#fffbeb;color:#78350f"><b>REVISAR CONCILIACIÓN · '+bad.length+' día(s)</b><div class="small">El cierre y el paquete original de Spanish no coinciden. No se modifica ninguno de los importes.</div></div>':'';
+  box('Diferencia de caja',differences,'Efectivo contado menos efectivo esperado')+'</div>';
+ const warning=bad.length?'<div class="card" style="border:2px solid #b45309;background:#fffbeb;color:#78350f"><b>Diferencia con POS · '+bad.length+' día(s)</b></div>':'';
  const day=recentClose?'<div class="card" style="margin:0 0 14px"><div class="row between"><div><b>Último cierre · '+fmt(recentClose.c.operational_date)+'</b><div class="small muted">Total general '+money(recentClose.gross)+'</div><div class="small muted">Venta sin propinas '+money(recentClose.net)+' · propinas '+money(recentClose.tips)+'</div></div><div class="right"><div class="small muted">A facturar del día</div><b style="font-size:19px">'+money(recentClose.c.total_to_invoice)+'</b></div></div></div>':'';
  const lines=enriched.map(x=>{
-  const c=x.c,d=effectiveDiff(c),color=d<-.009?'bad':'ok';
-  const reconciliation=x.flag?'<div class="small" style="color:#b45309;font-weight:700">REVISAR: cierre ≠ paquete POS'+(x.jsonSale!=null?' · venta POS '+money(x.jsonSale):'')+(x.jsonPaid!=null?' · cobrado POS '+money(x.jsonPaid):'')+'</div>':'';
-  const desc='<div class="small muted">Propinas digitales: '+money(x.tips)+'</div>'+reconciliation;
+  const c=x.c,d=auditClosePhysicalDiff(c),color=d==null?'muted':d?'bad':'ok';
+  const reconciliation=x.flag?'<button type="button" onclick="auditClosePosDetail(\''+c.id+'\')">Comparar con POS</button>':'';
+  const desc='<div class="small muted">Propinas digitales: '+money(x.tips)+'</div>';
   return '<tr><td>'+fmt(c.operational_date)+'</td><td><b>'+money(x.gross)+'</b>'+desc+'</td>'+
    '<td><b>'+money(c.total_to_invoice)+'</b></td>'+
-   '<td class="'+color+'">'+money(d)+'</td>'+
-   '<td><button onclick="reconcile(\''+c.id+'\')">Conciliar</button></td></tr>';
+   '<td class="'+color+'">'+(d==null?'—':money(d))+'</td>'+
+   '<td><button onclick="reconcile(\''+c.id+'\')">Conciliar caja</button>'+reconciliation+'</td></tr>';
  });
- const hdr='<table><tr><th>Fecha</th><th>Total general</th><th>A facturar</th><th>Diferencia</th><th></th></tr>';
+ const hdr='<table><tr><th>Fecha</th><th>Total general</th><th>A facturar</th><th>Diferencia de efectivo</th><th></th></tr>';
  closes.innerHTML=summary+warning+day+(lines.length?hdr+lines.join('')+'</table>':'<div class="empty">No hay cierres cargados.</div>');
  recent.innerHTML=lines.length?hdr+lines.slice(0,5).join('')+'</table>':'<div class="empty">Sin cierres.</div>';
 }
@@ -1018,10 +1042,10 @@ function methods(c){return[['Mercado Pago',c.mercado_pago,c.mercado_pago],['Posn
 function reconcile(id,proposal=null){
  let c=cls.find(x=>x.id===id),z=Object.fromEntries((c.audit_reconciliation_items||[]).map(x=>[x.payment_method,x])),p=proposal||assistantProposal||{};
  let rec=c.reconciled_cash_difference!=null;
- M('<h3>Conciliar '+fmt(c.operational_date)+'</h3>'+
- '<div class="calc"><b>Diferencia original: '+money(c.cash_difference)+'</b>'+
+ M('<h3>Conciliar caja · '+fmt(c.operational_date)+'</h3>'+
+ '<div class="calc"><b>Diferencia de efectivo original: '+money(c.cash_difference)+'</b>'+
  '<div class="small muted">Esperado '+money(c.expected_cash)+' · Caja original '+money(c.actual_cash)+'</div>'+
- (rec?'<div style="margin-top:8px"><b>Resultado conciliado: '+money(c.reconciled_cash_difference)+'</b><div class="small muted">Caja corregida '+money(c.reconciled_actual_cash)+'</div></div>':'')+
+ (rec?'<div style="margin-top:8px"><b>Diferencia de efectivo revisada: '+money(auditClosePhysicalDiff(c))+'</b><div class="small muted">Diferencia neta de todos los medios: '+money(c.reconciled_cash_difference)+'</div></div>':'')+
  '</div>'+
  '<div class="row" style="margin:10px 0"><button onclick="assistantForm(\''+id+'\')">Asistente de conciliación</button></div>'+
  '<div class="table"><table><tr><th>Medio</th><th>Esperado</th><th>Real</th></tr>'+
@@ -5990,7 +6014,14 @@ let costosSaleDay='';
 function costosEsc(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')}
 function costosStatus(x){return ({SIN_PRECIO:'Sin precio',REFERENCIAL:'Referencia sin factura',DESACTUALIZADO:'Precio vencido',CONFIRMADO:'Precio confirmado'})[x]||x}
 
-let itemTrackerData=null,itemTrackerDay='',itemTrackerBusy=false,itemTrackerPoll=null;
+let itemTrackerData=null,itemTrackerDay='',itemTrackerBusy=false,itemTrackerPoll=null,itemTrackerRead=0,itemTrackerSearchText='';
+function itemTrackerWords(s){
+ return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('es-AR').trim().split(/\s+/).filter(Boolean)
+}
+function itemTrackerMatch(name,words){
+ const normalized=itemTrackerWords(name).join(' ');
+ return words.every(word=>normalized.includes(word));
+}
 function itemTrackerInstall(){
  if(FICHAJE_MODE)return;
  const home=document.getElementById('p-home'),app=home?.closest('main');if(!home||!app)return;
@@ -6021,22 +6052,42 @@ function itemTrackerOpen(){
  itemTrackerLoad(itemTrackerDay||'');
  if(!itemTrackerPoll)itemTrackerPoll=setInterval(()=>{
   const active=document.getElementById('p-item-tracker');
-  if(active&&!active.classList.contains('hide')&&!document.hidden&&!itemTrackerBusy)itemTrackerLoad(itemTrackerDay)
+  if(active&&!active.classList.contains('hide')&&!document.hidden&&!itemTrackerBusy&&!itemTrackerMonthlyView&&!itemTrackerSearchText&&!active.contains(document.activeElement))itemTrackerLoad(itemTrackerDay)
  },60000);
 }
 async function itemTrackerLoad(day){
- if(itemTrackerBusy)return;
- itemTrackerBusy=true;const host=document.getElementById('itemTrackerRoot');
- if(host)host.innerHTML='<div class="itemtrack-muted">Consultando conteos por ítem…</div>';
+ const host=document.getElementById('itemTrackerRoot');if(!host)return;
+ const request=++itemTrackerRead;
+ itemTrackerBusy=true;
+ const currentSearch=host.querySelector('#itemTrackerSearch');
+ if(currentSearch)itemTrackerSearchText=currentSearch.value;
+ if(!currentSearch)host.innerHTML='<div role="status" class="itemtrack-muted">Cargando ventas…</div>';
+ else {
+  let status=host.querySelector('#itemTrackerReadStatus');
+  if(!status){status=document.createElement('p');status.id='itemTrackerReadStatus';status.setAttribute('role','status');host.prepend(status);}
+  status.className='itemtrack-muted';status.textContent='Cargando ventas…';
+ }
  try{
   if(!TOKEN_OK.test(tok))throw Error('Ingresá con tu PIN para consultar.');
   const url=U+'/functions/v1/spanish-auditoria-item-partials'+(day?'?day='+encodeURIComponent(day):'');
   const response=await fetch(url,{method:'GET',headers:{apikey:K,'x-audit-session':tok}});
   const data=await response.json();
+  if(request!==itemTrackerRead)return;
   if(!response.ok||!data.ok)throw Error(data.error||'Sin conexión con los parciales');
+  if(day&&String(data.day)!==day)throw Error('No llegaron datos para la fecha elegida.');
   itemTrackerData=data;itemTrackerDay=data.day;itemTrackerRender();
- }catch(error){if(host)host.innerHTML='<div class="itemtrack-warning">No se pudo consultar: '+costosEsc(error.message||String(error))+'</div>'}
- finally{itemTrackerBusy=false}
+ }catch(error){
+  if(request!==itemTrackerRead)return;
+  const existing=host.querySelector('#itemTrackerSelect');
+  if(existing){existing.value=itemTrackerData?.day||'';itemTrackerDay=itemTrackerData?.day||'';}
+  const errorText='No se pudo consultar'+(day?' esa fecha':'')+'.';
+  let status=host.querySelector('#itemTrackerReadStatus');
+  if(!status){status=document.createElement('p');status.id='itemTrackerReadStatus';status.setAttribute('role','status');if(!existing)host.replaceChildren();host.prepend(status);}
+  status.className='itemtrack-warning';
+  const retry=document.createElement('button');retry.type='button';retry.textContent='Reintentar';retry.onclick=()=>itemTrackerLoad(day);
+  status.replaceChildren(document.createTextNode(errorText+' '),retry);
+ }
+ finally{if(request===itemTrackerRead)itemTrackerBusy=false}
 }
 function itemTrackerRender(){
  const host=document.getElementById('itemTrackerRoot'),d=itemTrackerData;if(!host||!d)return;
@@ -6056,23 +6107,29 @@ function itemTrackerRender(){
   '<div id="itemTrackerLines"></div>'+
   '<p class="itemtrack-muted">Los combos se muestran como fueron cobrados y no se descomponen sin receta confirmada. «Gaseosa» sigue genérica. Los IDs originales quedan preservados para auditar.</p>';
  if(d.status==='FINAL')h+='<div class="itemtrack-muted">Archivo definitivo: '+costosEsc(d.filename||'JSON de cierre')+'</div>';
+ const oldSearch=host.querySelector('#itemTrackerSearch');
+ const restore=oldSearch===document.activeElement;
+ if(oldSearch)itemTrackerSearchText=oldSearch.value;
  host.innerHTML=h;
- host.querySelector('#itemTrackerSelect').addEventListener('change',e=>{itemTrackerDay=e.target.value;itemTrackerLoad(itemTrackerDay)});
+ host.querySelector('#itemTrackerSelect').addEventListener('change',e=>itemTrackerLoad(e.target.value));
  host.querySelector('#itemTrackerRefresh').addEventListener('click',()=>itemTrackerLoad(itemTrackerDay));
- host.querySelector('#itemTrackerSearch').addEventListener('input',itemTrackerFilter);
+ const search=host.querySelector('#itemTrackerSearch');
+ search.value=itemTrackerSearchText;
+ search.addEventListener('input',()=>{itemTrackerSearchText=search.value;itemTrackerFilter()});
+ if(restore)search.focus({preventScroll:true});
  itemTrackerFilter();
 }
 function itemTrackerFilter(){
- const host=document.getElementById('itemTrackerLines'),query=String(document.getElementById('itemTrackerSearch')?.value||'').trim().toLocaleLowerCase('es-AR');
+ const host=document.getElementById('itemTrackerLines'),query=itemTrackerWords(document.getElementById('itemTrackerSearch')?.value);
  if(!host||!itemTrackerData)return;
  const fmt=n=>Number(n||0).toLocaleString('es-AR',{maximumFractionDigits:3});
- const rows=(itemTrackerData.items||[]).filter(x=>String(x.name||'').toLocaleLowerCase('es-AR').includes(query));
+ const rows=(itemTrackerData.items||[]).filter(x=>itemTrackerMatch(x.name,query));
  host.innerHTML=rows.length?rows.map(x=>'<div class="itemtrack-row"><div style="min-width:0"><b>'+costosEsc(x.name)+'</b>'+
    '<small>'+costosEsc(x.generic?'Genérico, sin asignar marca':x.combo?'Combo/variante original; desglose pendiente':'Código POS: '+(x.menu_item_id||'sin código'))+'</small></div><strong>'+fmt(x.quantity)+'</strong></div>').join(''):'<p class="itemtrack-muted">No hay ítems que coincidan con la búsqueda.</p>';
 }
 
 
-let itemTrackerMonthlyView=false,itemTrackerMonthlyData=null,itemTrackerMonthlyBusy=false;
+let itemTrackerMonthlyView=false,itemTrackerMonthlyData=null,itemTrackerMonthlyBusy=false,itemTrackerMonthlyRead=0,itemTrackerMonthlySearch='',itemTrackerMonthlyCategory='';
 function itemTrackerMonthlyInstall(section){
  if(section.querySelector('#itemTrackerMonthlyPanel'))return;
  const page=section.querySelector('.itemtrack-page'),daily=section.querySelector('#itemTrackerRoot');
@@ -6110,14 +6167,17 @@ function itemTrackerMonthlyToggle(isMonthly){
  if(isMonthly&&!itemTrackerMonthlyData&&!itemTrackerMonthlyBusy)itemTrackerMonthlyLoad();
 }
 async function itemTrackerMonthlyLoad(){
- if(itemTrackerMonthlyBusy)return;
  const month=document.getElementById('monthlyItemsMonth')?.value||localISODate().slice(0,7),
  week=document.getElementById('monthlyItemsWeek')?.value||'';
  const box=document.getElementById('monthlyItemsContent');if(!box)return;
  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))return A('Elegí un mes válido.');
  if(!TOKEN_OK.test(tok))return A('Ingresá con tu PIN de administrador.');
- itemTrackerMonthlyBusy=true;
- box.innerHTML='<div class="itemtrack-muted">Analizando cierres definitivos y últimos parciales, sin duplicar jornadas…</div>';
+ const request=++itemTrackerMonthlyRead;
+ const currentSearch=box.querySelector('#monthlyItemsSearch'),currentCategory=box.querySelector('#monthlyItemsCategory');
+ if(currentSearch)itemTrackerMonthlySearch=currentSearch.value;
+ if(currentCategory)itemTrackerMonthlyCategory=currentCategory.value;
+ itemTrackerMonthlyBusy=true; itemTrackerMonthlyData=null;
+ box.innerHTML='<div class="itemtrack-muted">Cargando ventas…</div>';
  const download=document.getElementById('monthlyItemsDownload');if(download)download.disabled=true;
  try{
   const params=new URLSearchParams({month});if(week)params.set('week',week);
@@ -6125,17 +6185,18 @@ async function itemTrackerMonthlyLoad(){
    method:'GET',headers:{apikey:K,'x-audit-session':tok}
   });
   const data=await response.json();
-  if(!response.ok||!data.ok)throw Error(data.error||'No se pudo obtener el reporte');
+  if(request!==itemTrackerMonthlyRead)return;
+  if(!response.ok||!data.ok||data.month!==month)throw Error('No se pudo obtener el reporte');
   itemTrackerMonthlyData=data;itemTrackerMonthlyRender();
- }catch(e){itemTrackerMonthlyData=null;box.innerHTML='<div class="itemtrack-warning">No se pudo generar el reporte: '+costosEsc(e.message||String(e))+'</div>'}
- finally{itemTrackerMonthlyBusy=false}
+ }catch(e){if(request!==itemTrackerMonthlyRead)return;itemTrackerMonthlyData=null;box.innerHTML='<p class="itemtrack-warning">No se pudo generar el reporte.</p>';}
+ finally{if(request===itemTrackerMonthlyRead)itemTrackerMonthlyBusy=false}
 }
 function itemTrackerMonthlyRender(){
  const d=itemTrackerMonthlyData,host=document.getElementById('monthlyItemsContent');if(!d||!host)return;
  const fmt=v=>Number(v||0).toLocaleString('es-AR',{maximumFractionDigits:3});
  const weeks=document.getElementById('monthlyItemsWeek');
  if(weeks){weeks.innerHTML='<option value="">Mes completo</option>'+
-   (d.weeks||[]).map(w=>'<option value="'+Number(w.id)+'" '+(d.selected_week===w.id?'selected':'')+'>Semana '+Number(w.id)+' · '+costosEsc(w.label)+'</option>').join('')}
+   (d.weeks||[]).map(w=>'<option value="'+Number(w.id)+'" '+(String(d.selected_week||'')===String(w.id)?'selected':'')+'>Semana '+Number(w.id)+' · '+costosEsc(w.label)+'</option>').join('')}
  const download=document.getElementById('monthlyItemsDownload');if(download)download.disabled=!(d.items||[]).length;
  let html='<div class="calc" style="margin:12px 0"><div class="small muted">UNIDADES VENDIDAS REGISTRADAS</div>'+
   '<strong style="font-size:29px">'+fmt(d.totals.units)+'</strong>'+
@@ -6153,16 +6214,19 @@ function itemTrackerMonthlyRender(){
   '<div id="monthlyItemsRows"></div>'+
   '<p class="itemtrack-muted" style="margin-top:14px">Los combos cuentan como el producto vendido. Las variantes diferentes se distinguen. Gaseosa sin marca continúa como genérica; no hay forma exacta de asignarla a Coca-Cola o Mirinda desde la caja.</p>';
  host.innerHTML=html;
- host.querySelector('#monthlyItemsSearch').addEventListener('input',itemTrackerMonthlyRows);
- host.querySelector('#monthlyItemsCategory').addEventListener('change',itemTrackerMonthlyRows);
+ const search=host.querySelector('#monthlyItemsSearch'),category=host.querySelector('#monthlyItemsCategory');
+ search.value=itemTrackerMonthlySearch;
+ if(Array.from(category.options).some(o=>o.value===itemTrackerMonthlyCategory))category.value=itemTrackerMonthlyCategory;
+ search.addEventListener('input',()=>{itemTrackerMonthlySearch=search.value;itemTrackerMonthlyRows()});
+ category.addEventListener('change',()=>{itemTrackerMonthlyCategory=category.value;itemTrackerMonthlyRows()});
  itemTrackerMonthlyRows();
 }
 function itemTrackerMonthlyRows(){
  const host=document.getElementById('monthlyItemsRows'),data=itemTrackerMonthlyData;if(!host||!data)return;
- const query=String(document.getElementById('monthlyItemsSearch')?.value||'').toLowerCase().trim();
+ const query=itemTrackerWords(document.getElementById('monthlyItemsSearch')?.value);
  const kind=document.getElementById('monthlyItemsCategory')?.value||'';
  const fmt=v=>Number(v||0).toLocaleString('es-AR',{maximumFractionDigits:3});
- const rows=(data.items||[]).filter(x=>(!kind||x.kind===kind)&&(!query||String(x.name).toLowerCase().includes(query)));
+ const rows=(data.items||[]).filter(x=>(!kind||x.kind===kind)&&itemTrackerMatch(x.name,query));
  host.innerHTML='<div class="small muted" style="margin:10px 0">'+rows.length+' ítems en el listado</div>'+
   (rows.length?rows.map(x=>'<div class="itemtrack-row"><div style="min-width:0"><b>'+costosEsc(x.name)+'</b>'+
    '<small>'+costosEsc(x.kind)+' · '+(x.combo?'Combo/variante':x.generic?'Genérico':('POS '+(x.menu_item_id||'sin código')))+

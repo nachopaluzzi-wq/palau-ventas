@@ -126,3 +126,8 @@
 
 .vista-directa .sd-provisional {display:block;font-size:11px;color:var(--ed-warn)}
 .vista-directa .sd-item-meta .sd-provisional {display:none}
+
+.vista-directa body.audit-ui-v2 #app #p-home #itemTrackerEntry.sd-launch-moved {display:none!important}
+.vista-directa body #app #spanishControl > .control-buttons > button.sd-items-shortcut {grid-column:1/-1}
+.vista-directa body #app #spanishControl > .control-buttons > button.sd-items-shortcut::before {background:var(--ed-red)!important;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Cpath d='M5 19h14M7 16V9m5 7V5m5 11v-4'/%3E%3C/svg%3E") center/contain!important}
+.vista-directa #itemTrackerReadStatus {display:flex;align-items:center;gap:8px;margin:0 0 4px}
