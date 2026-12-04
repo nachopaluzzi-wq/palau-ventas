@@ -135,6 +135,7 @@ body.audit-ui-v5 .sa-v5-row-metrics{display:grid;grid-template-columns:repeat(3,
 body.audit-ui-v5 .sa-v5-row-metric{background:#f4f8fd;border:1px solid #d6e2ef;border-radius:9px;padding:7px 6px;text-align:center;min-width:0}
 body.audit-ui-v5 .sa-v5-row-metric small{display:block;color:#71839a;font-size:9px;line-height:1.1;text-transform:uppercase;letter-spacing:.03em}
 body.audit-ui-v5 .sa-v5-row-metric b{display:block;color:#173b6d;font-size:13px;line-height:1.2;margin-top:3px;white-space:nowrap}
+#payTable .sa-v5-rate-line{margin-top:2px;font-size:12px;line-height:1.25;font-weight:750;color:#173b6d;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 body.audit-ui-v5 .sa-v5-amount{display:block;color:#173b6d;font-size:11px;font-weight:800;margin-top:4px}
 @media(max-width:760px){body.audit-ui-v5 .sa-v5-row-metrics{gap:5px;margin:9px 0 10px}body.audit-ui-v5 .sa-v5-row-metric{padding:7px 3px}body.audit-ui-v5 .sa-v5-row-metric b{font-size:12px}}
 </style>
@@ -150,6 +151,15 @@ body.audit-ui-v5 .sa-v5-amount{display:block;color:#173b6d;font-size:11px;font-w
  function payrollFor(row){
   var b=row&&row.querySelector('[data-v5-open]'),id=b&&b.dataset.v5Open;
   return id&&typeof weeklyPayrolls!=='undefined'?(weeklyPayrolls||[]).find(function(w){return String(w.id)===String(id)}):null;
+ }
+ function showHourlyRate(container,w){
+  if(!container)return;
+  var node=container.querySelector('.sa-v5-rate-line');
+  var raw=w.hourly_rate,rate=Number(raw);
+  var label=raw!=null&&String(raw).trim()!==''&&Number.isFinite(rate)&&rate>=0?
+   '$'+rate.toLocaleString('es-AR',{maximumFractionDigits:2})+' / hora':'Tarifa no registrada';
+  if(!node){node=document.createElement('div');node.className='sa-v5-rate-line';container.appendChild(node)}
+  if(node.textContent!==label)node.textContent=label;
  }
  function payrollUsesBase(w){
   return Boolean(w&&w.status!=='PAID'&&w.source_mode==='AUTO'&&typeof employeeHasPin==='function'&&!employeeHasPin(w.employee_id)&&Number(w.worked_minutes)>0&&Number(w.worked_minutes)===Number(w.scheduled_minutes));
@@ -173,11 +183,13 @@ body.audit-ui-v5 .sa-v5-amount{display:block;color:#173b6d;font-size:11px;font-w
     '<div class="sa-v5-row-metric"><small>'+(payrollUsesBase(w)?'Horas base':'Trabajadas')+'</small><b>'+mins(w.worked_minutes)+'</b></div>'+
     '<div class="sa-v5-row-metric"><small>Extras</small><b>'+mins(w.extra_minutes!=null?w.extra_minutes:w.overtime_minutes)+'</b></div>';
    if(box.innerHTML!==metrics)box.innerHTML=metrics;
-   notePayrollBase(row.querySelector('.v5-row-top > div')||row,w);
+   var nameCell=row.querySelector('.v5-row-top > div')||row;
+   showHourlyRate(nameCell,w);
+   notePayrollBase(nameCell,w);
   });
   document.querySelectorAll('#payTable .v5-web-row').forEach(function(row){
    var w=payrollFor(row);if(!w)return;
-   var first=row.children[0];if(first)notePayrollBase(first,w);if(first&&!first.querySelector('.sa-v5-amount')){
+   var first=row.children[0];showHourlyRate(first,w);if(first)notePayrollBase(first,w);if(first&&!first.querySelector('.sa-v5-amount')){
     var label=w.status==='PAID'?'Importe registrado':'Importe a liquidar';
     first.insertAdjacentHTML('beforeend','<small class="sa-v5-amount">'+label+': '+amount(w.net_total)+'</small>');
    }
