@@ -132,7 +132,16 @@
     });
     if (entries.some(Boolean)) disclosure(p,'tools-caja','Más operaciones',entries);
     const dates = find(p, '#from')?.closest('.row');
-    if (dates) dates.classList.add('sd-filters');
+    if (dates) {
+      dates.classList.add('sd-filters');
+      if (!find(dates, '#sdApplyCloseFilter')) {
+        const apply=make('button','sd-apply-filter','Ver');apply.id='sdApplyCloseFilter';apply.type='button';
+        apply.setAttribute('aria-label','Ver cierres del período');apply.onclick=()=>{if(typeof loadCloses==='function')loadCloses();};
+        dates.append(apply);
+        const status=make('p','sd-close-filter-status');status.id='sdCloseFilterStatus';status.setAttribute('role','status');status.hidden=true;
+        dates.after(status);
+      }
+    }
     const box = find(p,'#closes');
     if (!box) return;
     const summary = find(box,':scope > div:has(> .card)');

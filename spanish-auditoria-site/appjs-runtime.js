@@ -826,8 +826,36 @@ async function shiftReconcileSave(id){
  finally{busyBtn('shiftRecSave',false)}
 }
 
-let cierreImported=[];
-async function loadCloses(){let q=sb.from('audit_daily_closes').select('*,audit_reconciliation_items(*)').order('operational_date',{ascending:false}).limit(250),j=sb.from('audit_spanish_imports').select('operational_day,jornada,money_unit,summary,summary_total_sales_cents,summary_total_to_invoice_cents,status').eq('status','IMPORTED').eq('jornada','CIERRE_FINAL').order('operational_day',{ascending:false}).order('received_at',{ascending:false}).limit(250);if(from?.value){q=q.gte('operational_date',from.value);j=j.gte('operational_day',from.value)}if(to?.value){q=q.lte('operational_date',to.value);j=j.lte('operational_day',to.value)}const [r,ir]=await Promise.all([q,j]);if(r.error)return A(r.error.message);cls=r.data||[];if(!from?.value&&!to?.value&&cls.length){const m=cls[0].operational_date.slice(0,7);from.value=m+'-01';to.value=m+'-'+String(new Date(Number(m.slice(0,4)),Number(m.slice(5,7)),0).getDate()).padStart(2,'0');}cierreImported=ir.error?[]:(ir.data||[]).filter((j,i,list)=>list.findIndex(x=>x.operational_day===j.operational_day)===i);renderCloses();dashboard()}
+let cierreImported=[],closeReadVersion=0;
+async function loadCloses(){
+ const id=++closeReadVersion;
+ const start=from?.value||'',end=to?.value||'';
+ const status=document.getElementById('sdCloseFilterStatus');
+ function say(msg){if(status){status.textContent=msg;status.hidden=!msg;}}
+ if(start&&end&&start>end){say('Elegí una fecha final igual o posterior a la inicial.');return;}
+ say('Cargando cierres…');
+ try{
+  let q=sb.from('audit_daily_closes').select('*,audit_reconciliation_items(*)').order('operational_date',{ascending:false}).limit(250),
+   j=sb.from('audit_spanish_imports').select('operational_day,jornada,money_unit,summary,summary_total_sales_cents,summary_total_to_invoice_cents,status').eq('status','IMPORTED').eq('jornada','CIERRE_FINAL').order('operational_day',{ascending:false}).order('received_at',{ascending:false}).limit(250);
+  if(start){q=q.gte('operational_date',start);j=j.gte('operational_day',start)}
+  if(end){q=q.lte('operational_date',end);j=j.lte('operational_day',end)}
+  const [r,ir]=await Promise.all([q,j]);
+  if(id!==closeReadVersion)return;
+  if(r.error)throw r.error;
+  cls=r.data||[];
+  if(!start&&!end&&cls.length){
+   const m=cls[0].operational_date.slice(0,7);
+   from.value=m+'-01';to.value=m+'-'+String(new Date(Number(m.slice(0,4)),Number(m.slice(5,7)),0).getDate()).padStart(2,'0');
+  }
+  cierreImported=ir.error?[]:(ir.data||[]).filter((j,i,list)=>list.findIndex(x=>x.operational_day===j.operational_day)===i);
+  renderCloses();dashboard();say(ir.error?'No se pudo consultar el POS. Los cierres de caja están disponibles.':'');
+ }catch(e){
+  if(id!==closeReadVersion)return;
+  if(status)say('No se cargó el período elegido. Volvé a tocar «Ver».');
+  else A(e.message||'No se pudieron cargar los cierres.');
+ }
+}
+
 
 function effectiveDiff(c){
  return c.reconciled_cash_difference!=null ? +c.reconciled_cash_difference : +c.cash_difference||0
@@ -4729,7 +4757,7 @@ function weeklyPayCalc(){
   '<div style="font-size:27px;font-weight:850;line-height:1.2">'+money(Math.max(0,gross-alloc.total))+'</div>'+
   (alloc.total>0?'<div class="row between"><span>Descuento de '+alloc.allocations.length+' adelanto(s)</span><b>−'+money(alloc.total)+'</b></div>':'')+
   (error?'<div class="bad" role="alert">'+esc(error)+'</div>':'');
- const btn=document.getElementById('wpSave');if(btn)btn.disabled=!!error||extraChanged;
+ const btn=document.getElementById('wpSave');if(btn)btn.disabled=!!error||extraChanged||Number(w.unresolved_count||0)>0;
 }
 
 
@@ -4768,6 +4796,7 @@ async function savePayrollOvertimeBeforePay(id){
 async function markWeeklyPayrollPaid(id){
  const w=weeklyPayrolls.find(x=>x.id===id);if(!w)return;
  if(!payrollCanLiquidate(w))return A('Esta liquidación no está habilitada para pagar todavía.');
+ if(Number(w.unresolved_count||0)>0)return A('Resolvé las incidencias antes de registrar el pago.');
  const edit=document.getElementById('wpExtraHours');
  if(edit){
   const raw=edit.value.trim(),hours=parseAmount(raw);
@@ -7258,7 +7287,7 @@ function weeklyPayCalc(){
   (loans.length?'<div style="border-top:1px solid #dbe3ec;margin-top:7px;padding-top:5px">'+breakdown+'</div>':'')+
   '<div class="row between" style="margin-top:6px"><span>Descuento total</span><b>−'+money(alloc.total)+'</b></div><div class="row between"><b>Deuda total restante</b><b>'+money(Math.max(0,debt-alloc.total))+'</b></div><div class="row between" style="font-size:19px;margin-top:8px"><b>A entregar</b><b>'+money(Math.max(0,gross-alloc.total))+'</b></div>'+
   (changed?'<div class="small warn">El total de extras editado todavía no se guardó.</div>':'')+(error?'<div class="bad" role="alert">'+esc(error)+'</div>':'');
- const save=document.getElementById('wpSave');if(save)save.disabled=!!error||changed
+ const save=document.getElementById('wpSave');if(save)save.disabled=!!error||changed||Number(w.unresolved_count||0)>0
 }
 const spanishPayrollDetailCore=payrollDetail;
 payrollDetail=function(id){
@@ -7968,11 +7997,26 @@ function spanishMonthStep(delta){
     }catch(e){toast(e?.message||'No se pudo confirmar el guardado. Revisá el registro antes de volver a intentar.');}
     finally{addingAttendance=false;}
   };
+  function reviewBreakdown(w,es,today){
+    const audited=es.filter(t=>!t.is_test&&String(t.work_date||'')<=today);
+    const absence=new Set((typeof attendanceOverrides!=='undefined'?attendanceOverrides||[]:[]).filter(o=>String(o.employee_id)===String(w.employee_id)&&o.status==='ABSENT').map(o=>String(o.work_date||'')));
+    const visible=audited.filter(t=>!absence.has(String(t.work_date||'')));
+    const inc=visible.filter(t=>incident(t)&&(!!t.clock_out_at||String(t.work_date||'')<today));
+    const touched=new Set(visible.map(t=>String(t.work_date||'')));
+    const missing=[];
+    if(typeof employeeHasPin==='function'&&!employeeHasPin(w.employee_id))return {inc,missing};
+    for(let d=String(w.period_start||'');d&&d<=String(w.period_end||'')&&d<today;d=addDaysISO(d,1)){
+      if(touched.has(d)||absence.has(d))continue;
+      const dow=new Date(d+'T12:00:00Z').getUTCDay()||7;
+      const planned=(typeof schedules!=='undefined'?schedules||[]:[]).some(s=>String(s.employee_id)===String(w.employee_id)&&Number(s.iso_weekday)===dow&&s.active);
+      if(planned)missing.push(d);
+    }
+    return {inc,missing};
+  }
   function openReview(id){
     var w=(typeof weeklyPayrolls!=='undefined'&&weeklyPayrolls||[]).find(function(x){return String(x.id)===String(id)});if(!w)return;
-    var e=emp(w.employee_id),es=entries(w),inc=es.filter(incident),missing=[];
-    var cur=new Date(String(w.period_start||'')+'T12:00:00'),end=new Date(String(w.period_end||'')+'T12:00:00');
-    while(cur<=end){var ds=cur.toISOString().slice(0,10),wd=cur.getDay()===0?7:cur.getDay(),sh=(typeof schedules!=='undefined'&&schedules||[]).find(function(s){return String(s.employee_id)===String(w.employee_id)&&Number(s.iso_weekday)===wd&&s.active});if(sh&&!es.some(function(t){return String(t.work_date)===ds&&t.clock_in_at&&t.clock_out_at&&String(t.review_status||'')!=='REVIEW'}))missing.push(ds);cur.setDate(cur.getDate()+1)}
+    var today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+    var e=emp(w.employee_id),es=entries(w),parts=reviewBreakdown(w,es,today),inc=parts.inc,missing=parts.missing;
     var readOnly=String(w.status||'')==='PAID'||legacy(w);
     var h='<div class="v5-modal" id="auditV5Overlay"><div class="v5-sheet"><div class="v5-sheet-head"><div><h2>'+esc(e.name||'Empleado')+'</h2><p>'+fmt(w.period_start)+' al '+fmt(w.period_end)+' · '+esc(w.status||'OPEN')+'</p></div><button type="button" class="v5-close" id="v5Close" aria-label="Cerrar detalle">×</button></div><div class="v5-detail-stats"><div class="v5-detail-stat"><small>Trabajado</small><b>'+Math.round(Number(w.worked_minutes||0)/60*10)/10+' h</b></div><div class="v5-detail-stat"><small>Ausencia</small><b>'+Math.round(Number(w.absence_minutes||0)/60*10)/10+' h</b></div><div class="v5-detail-stat"><small>Extra</small><b>'+Math.round(Number(w.extra_minutes||0)/60*10)/10+' h</b></div></div>'+(readOnly?'<div class="v5-empty">Período de solo lectura.</div>':'<div class="v5-rule">Extras por jornada: 0–14 = 0 · 15–44 = 30 · 45–74 = 60 minutos.</div><div class="v5-sheet-actions"><button class="v5-btn primary" data-v5-action="add">Cargar fichaje</button><button class="v5-btn" data-v5-action="absent">Marcar ausencia</button><button class="v5-btn" data-v5-action="extra">Día extra</button></div><div>');
     if(!readOnly){inc.forEach(function(t){h+='<div class="v5-incident"><div><b>'+fmt(t.work_date)+'</b><small>'+esc((t.anomaly_detail&&t.anomaly_detail.message)||t.notes||t.anomaly_code||'Fichaje para revisar')+'</small></div><div class="v5-incident-actions"><button class="v5-btn" data-v5-action="absent" data-date="'+esc(t.work_date)+'">Ausencia</button><button class="v5-btn" data-v5-action="add" data-date="'+esc(t.work_date)+'">Corregir</button><button class="v5-btn" data-v5-action="clear" data-date="'+esc(t.work_date)+'">Quitar</button></div></div>'});missing.forEach(function(ds){h+='<div class="v5-incident"><div><b>'+fmt(ds)+'</b><small>Día programado sin fichaje</small></div><div class="v5-incident-actions"><button class="v5-btn" data-v5-action="absent" data-date="'+ds+'">Ausencia</button><button class="v5-btn" data-v5-action="add" data-date="'+ds+'">Cargar</button></div></div>'});if(!inc.length&&!missing.length)h+='<div class="v5-empty">No hay incidencias individuales.</div>';h+='</div>'}
@@ -7990,7 +8034,7 @@ function spanishMonthStep(delta){
     shown.forEach(function(w){var e=emp(w.employee_id),paid=String(w.status||'')==='PAID',isBlocked=blocked(w),label=paid?'PAGADO':legacy(w)?'SOLO LECTURA':noSchedule(w)?'AGENDA PENDIENTE':isBlocked?'REVISAR':'LISTO';h+='<div class="v5-web-row '+(isBlocked?'blocked':'')+'"><div><strong>'+esc(e.name||'Empleado')+'</strong><small>'+esc(w.status||'OPEN')+'</small></div><div>'+fmt(w.period_start)+' al '+fmt(w.period_end)+'</div><div class="v5-web-metric"><b>'+Math.round(Number(w.worked_minutes||0)/60*10)/10+' h</b></div><div class="v5-web-metric"><b>'+Math.round(Number(w.absence_minutes||0)/60*10)/10+' h</b></div><div class="v5-web-metric"><b>'+Math.round(Number(w.extra_minutes||0)/60*10)/10+' h</b></div><div><span class="v5-badge '+(paid?'muted':isBlocked?'warn':'ok')+'">'+label+'</span></div><div class="v5-web-action"><button class="v5-btn '+(isBlocked||paid?'':'primary')+'" data-v5-open="'+esc(w.id)+'">'+(paid?'Ver':isBlocked?'Resolver':'Liquidar')+'</button></div></div>'});return h+'</div></div>';
   }
   function bind(){
-    payTable.querySelectorAll('[data-v5-open]').forEach(function(b){b.onclick=function(){var id=b.dataset.v5Open,w=(typeof weeklyPayrolls!=='undefined'&&weeklyPayrolls||[]).find(function(x){return String(x.id)===String(id)});if(w&&String(w.status||'')!=='PAID'&&!blocked(w)&&typeof payrollDetail==='function')payrollDetail(id);else openReview(id)}});
+    payTable.querySelectorAll('[data-v5-open]').forEach(function(b){b.onclick=function(){var id=b.dataset.v5Open,w=(typeof weeklyPayrolls!=='undefined'&&weeklyPayrolls||[]).find(function(x){return String(x.id)===String(id)});if(w&&(String(w.status||'')==='PAID'||!blocked(w))&&typeof payrollDetail==='function')payrollDetail(id);else openReview(id)}});
     var review=document.getElementById('v5Review'),history=document.getElementById('v5History');
     if(review)review.onclick=function(){var first=rows().filter(function(w){return !legacy(w)&&blocked(w)})[0];if(first)openReview(first.id);else toast('No hay incidencias pendientes.')};
     if(history)history.onclick=function(){window.auditV5History=window.auditV5History!==true;render()};
