@@ -1,0 +1,181 @@
+(function () {
+  'use strict';
+  if (new URLSearchParams(location.search).get('fichaje')==='1') return;
+  const ZONE='America/Argentina/Buenos_Aires';
+  const clock=new Intl.DateTimeFormat('es-AR',{timeZone:ZONE,hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+  const fmtDate=s=>s.split('-').reverse().join('/');
+  const fmtTime=s=>s?clock.format(new Date(s)):'Sin marca';
+  const localDay=(s=new Date())=>new Intl.DateTimeFormat('sv-SE',{timeZone:ZONE,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(s));
+  const ms=s=>Date.parse(s);
+  const nextDay=(s,n=1)=>new Date(Date.parse(s+'T12:00Z')+n*86400000).toISOString().slice(0,10);
+  const eq=(a,b)=>a===b||!!a&&!!b&&ms(a)===ms(b);
+  const code=t=>String(t?.anomaly_code||'');
+  const shiftTimes=(day,s,t)=>{
+    if(t?.scheduled_start_at&&t?.scheduled_end_at&&ms(t.scheduled_end_at)>ms(t.scheduled_start_at))
+      return {in:t.scheduled_start_at,out:t.scheduled_end_at};
+    const a=String(s?.work_start||'').slice(0,5),b=String(s?.work_end||'').slice(0,5);
+    if(!s?.active||!/^([01]\d|2[0-3]):[0-5]\d$/.test(a)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(b)||a===b)return null;
+    return {in:day+'T'+a+':00-03:00',out:(b<a?nextDay(day):day)+'T'+b+':00-03:00'};
+  };
+  function proposal(day,s,marks){
+    if(marks.length>1)return {kind:'manual',label:'Más de un fichaje',in:null,out:null};
+    const t=marks[0], slot=shiftTimes(day,s,t), entry=t?.clock_in_at||null, exit=t?.clock_out_at||null;
+    if(t&&String(t.review_status)==='APPROVED')return null;
+    if(t&&code(t)==='MISSING_CLOCK_OUT'&&t.auto_closed&&entry&&exit&&String(t.review_status)==='AUTO_NO_EXTRA')return null;
+    if(t&&entry&&exit&&String(t.review_status)!=='REVIEW')return null;
+    const out=(label,i,o)=>i&&o&&ms(o)>ms(i)?{kind:t?'correct':'add',label,in:i,out:o}:{kind:'manual',label,in:null,out:null};
+    if(!t)return slot?out('Sin fichaje',slot.in,slot.out):null;
+    if(!slot)return {kind:'manual',label:'Sin turno previsto',in:null,out:null};
+    if(code(t)==='ASSUMED_MISSING_PUNCH'&&t.close_source==='AUTO')return out('Horario asumido',slot.in,slot.out);
+    if(!entry||!exit)return out(!entry&&!exit?'Faltan ambas marcas':!entry?'Falta entrada':'Falta salida',entry||slot.in,exit||slot.out);
+    if(code(t)==='POSSIBLE_DOUBLE_TAP'&&ms(exit)>=ms(entry)&&ms(exit)-ms(entry)<=5*60000&&Math.abs(ms(entry)-ms(slot.in))<=60*60000)
+      return out('Posible doble toque',entry,slot.out);
+    return {kind:'manual',label:'Horario distinto del turno',in:null,out:null};
+  }
+  let dialog=null, rows=[], selected=new Set(), op=null, busy=false;
+  function payrolls(){return typeof weeklyPayrolls==='undefined'?[]:weeklyPayrolls||[]}
+  function getRows(now=new Date()){
+    const today=localDay(now),earliest=nextDay(today,-10), latest=nextDay(today,-1), result=new Map();
+    const schedulesBy=new Map((typeof schedules==='undefined'?[]:schedules||[]).filter(s=>s.active).map(s=>[s.employee_id+'|'+s.iso_weekday,s]));
+    const people=new Map((typeof emps==='undefined'?[]:emps||[]).filter(e=>e.active).map(e=>[e.id,e]));
+    const times=typeof timeEntries==='undefined'?[]:timeEntries||[];
+    const overrides=typeof attendanceOverrides==='undefined'?[]:attendanceOverrides||[];
+    const periods=payrolls();
+    for(const w of periods){
+      if(w.status==='PAID'||w.source_mode==='LEGACY_CONFIRM'||!w.period_start||!w.period_end||w.period_end<earliest||w.period_start>latest)continue;
+      if(typeof employeeHasPin!=='function'||!employeeHasPin(w.employee_id))continue;
+      const e=people.get(w.employee_id);if(!e)continue;
+      for(let day=w.period_start>earliest?w.period_start:earliest;day<=w.period_end&&day<=latest;day=nextDay(day)){
+        const key=e.id+'|'+day;
+        if(result.has(key)||periods.some(p=>p.status==='PAID'&&p.employee_id===e.id&&p.period_start<=day&&p.period_end>=day))continue;
+        const override=overrides.find(o=>o.employee_id===e.id&&o.work_date===day);
+        if(override?.status==='ABSENT')continue;
+        const weekday=new Date(day+'T12:00Z').getUTCDay()||7;
+        const s=schedulesBy.get(e.id+'|'+weekday);
+        const marks=times.filter(t=>t.employee_id===e.id&&t.work_date===day&&!t.is_test);
+        const p=proposal(day,s,marks);
+        if(!p)continue;
+        const t=marks.length===1?marks[0]:null;
+        result.set(key,{key,day,e,t,p,canAbsent:!!s||!!(t?.scheduled_start_at&&t?.scheduled_end_at),pay:w.pay_date||'',schedule:s,overrideStatus:override?.status||null});
+      }
+    }
+    return [...result.values()].sort((a,b)=>a.pay.localeCompare(b.pay)||a.e.name.localeCompare(b.e.name,'es')||a.day.localeCompare(b.day));
+  }
+  function reviewText(row){
+    if(row.p.kind==='manual')return row.t?.clock_in_at&&row.t?.clock_out_at?'Registrado: '+fmtTime(row.t.clock_in_at)+'–'+fmtTime(row.t.clock_out_at):'Abrí el fichaje para ver el detalle.';
+    const i=fmtTime(row.p.in),o=fmtTime(row.p.out);
+    const extra=localDay(row.p.out)!==row.day?' (día siguiente)':'';
+    return 'Turno propuesto: '+i+'–'+o+extra;
+  }
+  function card(row){
+    const key=encodeURIComponent(row.key), can=row.p.kind!=='manual';
+    return '<article class="sa-quick-card"><div class="sa-quick-cardtop"><div><strong>'+esc(row.e.name)+'</strong><span>'+fmtDate(row.day)+' · '+esc(row.p.label)+'</span></div>'+
+      (can?'<label class="sa-quick-check"><input type="checkbox" data-sa-check="'+key+'" aria-label="Seleccionar '+esc(row.e.name)+' '+fmtDate(row.day)+'" '+(selected.has(row.key)?'checked':'')+'><span>Seleccionar</span></label>':'')+'</div>'+
+      '<p>'+esc(reviewText(row))+'</p><div class="sa-quick-row">'+(can?'<button type="button" class="sa-quick-primary" data-sa-action="turno" data-sa-key="'+key+'">Usar ese turno</button>':'')+
+      (row.canAbsent?'<button type="button" data-sa-action="ausencia" data-sa-key="'+key+'">Ausencia</button>':'')+
+      '<button type="button" data-sa-action="detalle" data-sa-key="'+key+'">'+(row.t?'Ver detalle':'Otro horario')+'</button></div></article>';
+  }
+  function render(message=''){
+    const n=selected.size;
+    dialog.innerHTML='<header class="sa-quick-head"><div><h2 id="sa-quick-title">Incidencias de fichaje</h2><p>'+rows.length+' '+(rows.length===1?'día para revisar':'días para revisar')+'</p></div><button type="button" class="sa-quick-close" data-sa-action="cerrar" aria-label="Cerrar">×</button></header>'+
+      (message?'<p class="sa-quick-notice" role="status">'+esc(message)+'</p>':'')+
+      '<div class="sa-quick-content">'+(rows.length?rows.map(card).join(''):'<p class="sa-quick-empty">No hay incidencias de días cerrados en los períodos pendientes.</p>')+'</div>'+
+      '<footer class="sa-quick-footer"><button type="button" class="sa-quick-primary" data-sa-action="lote" '+(n?'':'disabled')+'>Confirmar selección'+(n?' ('+n+')':'')+'</button></footer>';
+  }
+  function ask(arr,mode){
+    if(!arr.length)return;
+    op={arr,mode};
+    const absent=mode==='ausencia';
+    dialog.innerHTML='<header class="sa-quick-head"><div><h2 id="sa-quick-title">'+(absent?'Confirmar ausencia':'Confirmar horario trabajado')+'</h2><p>'+(absent?'No se cargarán horas trabajadas.':'Confirmá solo si ese horario se trabajó. No se aprueban extras.')+'</p></div></header>'+
+      '<div class="sa-quick-content">'+arr.map(r=>'<div class="sa-quick-confirmation"><b>'+esc(r.e.name)+' · '+fmtDate(r.day)+'</b><span>'+esc(absent?'Registrar ausencia':reviewText(r))+'</span></div>').join('')+
+      '<label class="sa-quick-reason" for="sa-quick-reason">Motivo opcional</label><input id="sa-quick-reason" type="text" maxlength="180" placeholder="Agregar nota"></div>'+
+      '<footer class="sa-quick-footer sa-quick-row"><button type="button" data-sa-action="volver">Volver</button><button type="button" class="sa-quick-primary" data-sa-action="guardar">'+(absent?'Confirmar ausencia':'Guardar '+(arr.length===1?'fichaje':arr.length+' fichajes'))+'</button></footer>';
+  }
+  async function read(q){
+    const r=await q;if(r.error)throw Error(r.error.message||'No se pudo verificar la información actual.');return r.data||[];
+  }
+  async function verify(row,mode){
+    const [ps, ms,over,ss]=await Promise.all([
+      read(sb.from('audit_weekly_payrolls').select('status,period_start,period_end').eq('employee_id',row.e.id).lte('period_start',row.day).gte('period_end',row.day)),
+      read(sb.from('audit_time_entries').select('id,clock_in_at,clock_out_at,updated_at,review_status,close_source,auto_closed,anomaly_code,scheduled_start_at,scheduled_end_at,is_test').eq('employee_id',row.e.id).eq('work_date',row.day)),
+      read(sb.from('audit_attendance_overrides').select('status').eq('employee_id',row.e.id).eq('work_date',row.day)),
+      read(sb.from('audit_employee_schedules').select('active,work_start,work_end').eq('employee_id',row.e.id).eq('iso_weekday',new Date(row.day+'T12:00Z').getUTCDay()||7))
+    ]);
+    if(!ps.length||ps.some(p=>p.status==='PAID'))throw Error('Cambió el estado de la liquidación.');
+    const current=ms.filter(t=>!t.is_test);
+    const expected=row.t?[row.t]:[];
+    if(current.length!==expected.length||(row.t&&(current[0]?.id!==row.t.id||!eq(current[0].updated_at,row.t.updated_at))))throw Error('El fichaje cambió. Volvé a revisar.');
+    if((over[0]?.status||null)!==row.overrideStatus)throw Error('Cambió el estado de asistencia.');
+    if(mode==='ausencia')return;
+    const s=ss.length===1?ss[0]:null;
+    const p=proposal(row.day,s,current);
+    if(!p||!eq(p.in,row.p.in)||!eq(p.out,row.p.out))throw Error('Cambió el turno previsto.');
+  }
+  async function applyRow(row,mode,note){
+    await verify(row,mode);
+    const reason=(mode==='ausencia'?'Ausencia confirmada por Administración':'Horario trabajado confirmado por Administración')+(note?': '+note:'');
+    let r;
+    if(mode==='ausencia')r=await sb.rpc('audit_set_attendance_override',{p_employee_id:row.e.id,p_work_date:row.day,p_status:'ABSENT',p_reason:reason});
+    else if(row.t)r=await sb.rpc('audit_review_time_entry',{p_entry_id:row.t.id,p_action:'CORRECT',p_approved_minutes:0,p_clock_in_at:row.p.in,p_clock_out_at:row.p.out,p_reason:reason});
+    else r=await sb.rpc('audit_admin_add_time_entry',{p_employee_id:row.e.id,p_work_date:row.day,p_clock_in_at:row.p.in,p_clock_out_at:row.p.out,p_reason:reason});
+    if(r.error)throw Error(r.error.message||'El sistema no confirmó el guardado.');
+    if(r.data?.ok!==true)throw Error('No hubo confirmación. Revisá el registro antes de repetir.');
+  }
+  async function save(){
+    if(busy||!op)return;
+    busy=true;
+    const {arr,mode}=op,note=(dialog.querySelector('#sa-quick-reason')?.value||'').trim();
+    dialog.querySelectorAll('button').forEach(b=>b.disabled=true);
+    const b=dialog.querySelector('[data-sa-action="guardar"]');if(b)b.textContent='Guardando…';
+    const ok=new Set(),fail=[];
+    for(const row of arr){try{await applyRow(row,mode,note);ok.add(row.key);}catch(e){fail.push(row.e.name+' ('+fmtDate(row.day)+'): '+String(e?.message||e));}}
+    let refreshOK=false;
+    if(ok.size)try{if(typeof loadPeople==='function'){await loadPeople();refreshOK=true;}}catch(_e){}
+    rows=refreshOK?getRows():rows.filter(r=>!ok.has(r.key));
+    selected=new Set();op=null;busy=false;
+    render((ok.size?ok.size+' guardado(s). ':'')+(fail.length?'Sin confirmar: '+fail.join(' · '):'')+(ok.size&&!refreshOK?'Recargá para actualizar los importes.':''));
+  }
+  function open(){
+    if(dialog?.open)return;
+    if(!dialog){
+      dialog=document.createElement('dialog');dialog.id='sa-quick-attendance';dialog.setAttribute('aria-labelledby','sa-quick-title');document.body.appendChild(dialog);
+      dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
+      dialog.addEventListener('change',e=>{
+        const k=e.target.dataset.saCheck;if(!k)return;
+        const key=decodeURIComponent(k);if(e.target.checked)selected.add(key);else selected.delete(key);
+        const btn=dialog.querySelector('[data-sa-action="lote"]');if(btn){btn.disabled=!selected.size;btn.textContent='Confirmar selección'+(selected.size?' ('+selected.size+')':'');}
+      });
+      dialog.addEventListener('click',e=>{
+        if(busy)return;
+        const b=e.target.closest('[data-sa-action]'), a=b?.dataset.saAction;if(!a)return;
+        const row=b?.dataset.saKey?rows.find(r=>r.key===decodeURIComponent(b.dataset.saKey)):null;
+        if(a==='cerrar')dialog.close();
+        if(a==='volver'){op=null;render();}
+        if(a==='turno'&&row&&row.p.kind!=='manual')ask([row],'turno');
+        if(a==='ausencia'&&row&&row.canAbsent)ask([row],'ausencia');
+        if(a==='lote')ask(rows.filter(r=>selected.has(r.key)&&r.p.kind!=='manual'),'turno');
+        if(a==='guardar')save();
+        if(a==='detalle'&&row){
+          dialog.close();
+          if(row.t&&typeof correctTimeEntryForm==='function')correctTimeEntryForm(row.t.id);
+          else if(row.p.kind!=='manual'&&typeof window.auditV5Add==='function')window.auditV5Add(row.e.id,row.day);
+          else if(typeof timeReviewScreen==='function')timeReviewScreen(row.e.id);
+        }
+      });
+    }
+    rows=getRows();selected=new Set();op=null;render();dialog.showModal();
+  }
+  window.saQuickAttendance=open;
+  function labelShortcut(){
+    const b=document.getElementById('v5Review');
+    if(b&&!b.dataset.saRapid){b.dataset.saRapid='1';b.textContent='Resolver fichajes';}
+  }
+  const payrollView=document.getElementById('payTable');
+  if(payrollView)new MutationObserver(labelShortcut).observe(payrollView,{subtree:true,childList:true});
+  labelShortcut();
+  document.addEventListener('click',e=>{
+    const el=e.target instanceof Element?e.target.closest('#v5Review,#sa-open-quick'):null;
+    if(el){e.preventDefault();e.stopImmediatePropagation();open();}
+  },true);
+})();
