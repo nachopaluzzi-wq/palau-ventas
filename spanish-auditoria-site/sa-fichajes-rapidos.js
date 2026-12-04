@@ -136,6 +136,21 @@
     selected=new Set();op=null;busy=false;
     render((ok.size?ok.size+' guardado(s). ':'')+(fail.length?'Sin confirmar: '+fail.join(' · '):'')+(ok.size&&!refreshOK?'Recargá para actualizar los importes.':''));
   }
+  let loadTicket=0;
+  function fillRows(){
+    const myTicket=++loadTicket;
+    const started=Date.now();
+    function renderWhenReady(){
+      if(!dialog?.open||myTicket!==loadTicket)return;
+      if(payrolls().length){
+        rows=getRows();render();return;
+      }
+      if(Date.now()-started<8500){setTimeout(renderWhenReady,150);return;}
+      dialog.innerHTML='<header class="sa-quick-head"><h2 id="sa-quick-title">Incidencias de fichaje</h2><button type="button" class="sa-quick-close" data-sa-action="cerrar" aria-label="Cerrar">×</button></header><div class="sa-quick-content"><p role="status">Todavía no se cargaron las liquidaciones.</p><button type="button" data-sa-action="reintentar">Reintentar</button></div>';
+    }
+    if(!payrolls().length)dialog.innerHTML='<header class="sa-quick-head"><h2 id="sa-quick-title">Incidencias de fichaje</h2><button type="button" class="sa-quick-close" data-sa-action="cerrar" aria-label="Cerrar">×</button></header><div class="sa-quick-content"><p role="status">Cargando fichajes…</p></div>';
+    renderWhenReady();
+  }
   function open(){
     if(dialog?.open)return;
     if(!dialog){
@@ -151,6 +166,7 @@
         const b=e.target.closest('[data-sa-action]'), a=b?.dataset.saAction;if(!a)return;
         const row=b?.dataset.saKey?rows.find(r=>r.key===decodeURIComponent(b.dataset.saKey)):null;
         if(a==='cerrar')dialog.close();
+        if(a==='reintentar')fillRows();
         if(a==='volver'){op=null;render();}
         if(a==='turno'&&row&&row.p.kind!=='manual')ask([row],'turno');
         if(a==='ausencia'&&row&&row.canAbsent)ask([row],'ausencia');
@@ -164,7 +180,7 @@
         }
       });
     }
-    rows=getRows();selected=new Set();op=null;render();dialog.showModal();
+    selected=new Set();op=null;rows=[];render();dialog.showModal();fillRows();
   }
   window.saQuickAttendance=open;
   function labelShortcut(){
