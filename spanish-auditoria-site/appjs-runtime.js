@@ -2172,10 +2172,6 @@ async function startFiscalQrScanner(){
   qrStream=stream;
   const v=document.getElementById('qrVideo');
   if(!v){stopFiscalQrScanner();return}
-  const track=stream.getVideoTracks()[0];
-  try{const zoom=track?.getCapabilities?.().zoom;
-   if(zoom&&Number.isFinite(zoom.min)&&Number.isFinite(zoom.max))await track.applyConstraints({advanced:[{zoom:Math.max(zoom.min,Math.min(1,zoom.max))}]});
-  }catch(_e){}
   if(generation!==qrScannerGeneration)return;
   v.srcObject=stream;await v.play();
   if(generation!==qrScannerGeneration)return;
@@ -2431,7 +2427,7 @@ function documentForm(id=''){
  let s=sups.find(x=>x.id===selected);
 
  M('<div class="manual-bill-compact">'+
- '<div class="manual-bill-head"><h3>Cargar boleta</h3><div class="small muted">QR fiscal o carga manual.</div></div>'+
+ '<div class="manual-bill-head"><h3>Cargar boleta</h3></div>'+
  '<div style="border:1px solid #d9e1e9;border-radius:14px;padding:13px;margin:12px 0;background:#f8fafc">'+
  '<button class="primary" type="button" style="width:100%;min-height:60px;font-weight:800" onclick="startFiscalQrScanner()">▣ QR con cámara</button>'+
  '<button type="button" style="width:100%;margin-top:9px;min-height:52px;font-weight:800" onclick="openManualBill()">✎ Carga manual</button>'+
@@ -2439,7 +2435,7 @@ function documentForm(id=''){
 
  ''+
  '</div>'+
- '<details id="manualBillDetails" style="margin:12px 0;padding:12px;border:1px solid #e2e8f0;border-radius:12px"><summary style="cursor:pointer;font-weight:700;padding:4px">✎ Formulario de carga manual</summary><div style="padding-top:12px">'+
+ '<details id="manualBillDetails" style="margin:12px 0;padding:12px;border:1px solid #e2e8f0;border-radius:12px"><summary style="cursor:pointer;font-weight:700;padding:4px">Datos de la boleta</summary><div style="padding-top:12px">'+
  '<input id="mbReq" type="hidden" value="'+requestKey()+'">'+
  '<div class="manual-bill-fields">'+
    '<div class="manual-bill-field full"><label for="mbSupplier">Proveedor</label>'+
@@ -2450,24 +2446,13 @@ function documentForm(id=''){
    '<div class="manual-bill-field"><label for="mbDoc">Número de factura</label><input id="mbDoc" autocomplete="off" placeholder="0001-00014413" aria-describedby="mbDocHint"><div id="mbDocHint" class="manual-bill-hint">El guion se agrega automáticamente</div></div>'+
    '<div class="manual-bill-field full"><label for="mbAmount">Importe total ($)</label><input id="mbAmount" type="text" inputmode="decimal" autocomplete="off" placeholder="11.177,90"></div>'+
  '</div>'+
- '<details class="manual-bill-optional"><summary>Adjuntar foto/PDF o notas (opcional, sin lectura automática)</summary>'+
-   '<div class="manual-bill-optional-body"><div class="small muted">Adjunto opcional.</div><div class="doc-actions"><button type="button" onclick="manualBillCamera()">📷 Adjuntar foto</button><button type="button" onclick="manualBillFile()">📎 Adjuntar PDF/archivo</button></div>'+
-   '<div id="mbEvidence" class="small muted">Sin archivo adjunto.</div>'+
-   '<label for="mbNotes">Observaciones</label><textarea id="mbNotes" rows="2" placeholder="Solo si necesitás agregar un dato"></textarea></div>'+
- '</details>'+
- '<input id="qrFiscalFile" type="file" accept="image/*,application/pdf,.pdf" class="sr-file-input">'+
- '<input id="mbCamera" type="file" accept="image/*" capture="environment" class="sr-file-input">'+
- '<input id="mbFile" type="file" accept="image/*,application/pdf,.pdf" class="sr-file-input">'+
-
+ '<details class="manual-bill-optional"><summary>Observaciones (opcional)</summary>'+
+   '<div class="manual-bill-optional-body"><label for="mbNotes">Observaciones</label>'+
+   '<textarea id="mbNotes" rows="2"></textarea></div></details>'+
  '<div class="manual-bill-savebar"><button id="mbSave" class="primary" type="button" onclick="saveManualBill()">Guardar boleta manual</button></div>'+
  '</div></details>'+
  '</div>');
 
- const qrFile=document.getElementById('qrFiscalFile');
- const cam=document.getElementById('mbCamera'),fi=document.getElementById('mbFile');
- qrFile?.addEventListener('change',()=>fiscalQrFileSelected(qrFile.files&&qrFile.files[0]));
- cam.addEventListener('change',()=>manualBillEvidenceSelected(cam.files&&cam.files[0]));
- fi.addEventListener('change',()=>manualBillEvidenceSelected(fi.files&&fi.files[0]))
 }
 function photoBillForm(id=''){documentForm(id)}
 function manualBillSupplierChanged(){
