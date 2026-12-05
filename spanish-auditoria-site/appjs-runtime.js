@@ -4013,8 +4013,8 @@ function attendanceAlertInstall(){
  const host=document.querySelector('#app main.wrap');
  if(!host)return;
  const old=document.getElementById('auditAttendanceAlert');if(old)old.remove();
- const now=attendanceAlertDateParts(),rows=[];
- (emps||[]).filter(e=>e.active).forEach(e=>{
+ const now=attendanceAlertDateParts(),rows=[], scope=pendingPayrollScope(now.date);
+ (emps||[]).filter(e=>e.active&&(!scope||payrollEmployeeShift(e)===scope.shift)).forEach(e=>{
   const s=(schedules||[]).find(x=>x.employee_id===e.id&&Number(x.iso_weekday)===now.isoWeekday&&x.active&&x.work_start&&x.work_end);
   if(!s)return;
   const start=Number(String(s.work_start).slice(0,2))*60+Number(String(s.work_start).slice(3,5));
@@ -4062,6 +4062,16 @@ function payrollEmployeeShift(e){
  if(['damian','gisel','joel','luna'].includes(key))return 'morning';
  if(key==='rocio')return 'afternoon';
  return staffShiftGroup(e?.id);
+}
+// This week's owner-confirmed work queue. Expire before the next Friday payroll.
+function pendingPayrollScope(today=localISODate()){
+ return today>='2026-12-05'&&today<'2026-12-11'?{payDate:'2026-12-05',shift:'afternoon'}:null;
+}
+function payrollMatchesPendingScope(w,today=localISODate()){
+ const scope=pendingPayrollScope(today);
+ if(!scope)return true;
+ const e=(emps||[]).find(e=>String(e.id)===String(w?.employee_id));
+ return w?.pay_date===scope.payDate&&payrollEmployeeShift(e)===scope.shift;
 }
 function staffShiftGroups(rows,card,unit='empleados'){
  const groups=[['morning','Turno mañana'],['afternoon','Turno tarde'],['unassigned','Sin turno configurado']];
@@ -8095,17 +8105,17 @@ function spanishMonthStep(delta){
     if(!shown.length)h+='<div class="v5-empty">No hay períodos para mostrar.</div>';
     h+=payrollShiftMarkup(shown,function(w){var e=emp(w.employee_id),paid=String(w.status||'')==='PAID',isBlocked=blocked(w),label=paid?'PAGADO':legacy(w)?'SOLO LECTURA':noSchedule(w)?'AGENDA PENDIENTE':isBlocked?'REVISAR':'LISTO';return '<div class="v5-web-row '+(isBlocked?'blocked':'')+'"><div><strong>'+esc(e.name||'Empleado')+'</strong><small>'+esc(w.status||'OPEN')+'</small></div><div>'+fmt(w.period_start)+' al '+fmt(w.period_end)+'</div><div class="v5-web-metric"><b>'+Math.round(Number(w.worked_minutes||0)/60*10)/10+' h</b></div><div class="v5-web-metric"><b>'+Math.round(Number(w.absence_minutes||0)/60*10)/10+' h</b></div><div class="v5-web-metric"><b>'+Math.round(Number(w.overtime_minutes??w.extra_minutes??0)/60*10)/10+' h</b></div><div><span class="v5-badge '+(paid?'muted':isBlocked?'warn':'ok')+'">'+label+'</span></div><div class="v5-web-action"><button class="v5-btn '+(isBlocked||paid?'':'primary')+'" data-v5-open="'+esc(w.id)+'">'+(paid?'Ver':isBlocked?'Resolver':'Liquidar')+'</button></div></div>'});return h+'</div></div>';
   }
-  function bind(){
+  function bind(blockedRows){
     payTable.querySelectorAll('[data-v5-open]').forEach(function(b){b.onclick=function(){var id=b.dataset.v5Open,w=(typeof weeklyPayrolls!=='undefined'&&weeklyPayrolls||[]).find(function(x){return String(x.id)===String(id)});if(w&&(String(w.status||'')==='PAID'||!blocked(w))&&typeof payrollDetail==='function')payrollDetail(id);else openReview(id)}});
     var review=document.getElementById('v5Review'),history=document.getElementById('v5History');
-    if(review)review.onclick=function(){var first=rows().filter(function(w){return !legacy(w)&&blocked(w)})[0];if(first)openReview(first.id);else toast('No hay incidencias pendientes.')};
+    if(review)review.onclick=function(){var first=blockedRows.find(function(w){return !legacy(w)});if(first)openReview(first.id);else toast('No hay incidencias pendientes.')};
     if(history)history.onclick=function(){window.auditV5History=window.auditV5History!==true;render()};
   }
   function render(){
     if(typeof payTable==='undefined'||!payTable)return;
-    var all=rows(),today=localISODate(),currentPeriod=function(w){return String(w.period_start||'')<=today&&String(w.period_end||'')>=today},shown=window.auditV5History===true?all:all.filter(function(w){return String(w.status||'')!=='PAID'&&!legacy(w)&&(!w.pay_date||String(w.pay_date)<=addDaysISO(today,1)||currentPeriod(w))}),blockedRows=shown.filter(blocked),pending=shown.filter(function(w){return String(w.status||'')!=='PAID'}).length,reviewCount=shown.reduce(function(n,w){return n+Number(w.review_count||0)},0);
+    var all=rows(),today=localISODate(),currentPeriod=function(w){return String(w.period_start||'')<=today&&String(w.period_end||'')>=today},shown=window.auditV5History===true?all:all.filter(function(w){return String(w.status||'')!=='PAID'&&!legacy(w)&&payrollMatchesPendingScope(w,today)&&(!w.pay_date||String(w.pay_date)<=addDaysISO(today,1)||currentPeriod(w))}),blockedRows=shown.filter(blocked),pending=shown.filter(function(w){return String(w.status||'')!=='PAID'}).length,reviewCount=shown.reduce(function(n,w){return n+Number(w.review_count||0)},0);
     payTable.innerHTML=window.matchMedia('(max-width:760px)').matches?mobileMarkup(shown,blockedRows,pending,reviewCount):webMarkup(shown,blockedRows,pending,reviewCount);
-    bind();
+    bind(blockedRows);
   }
   var oldRender=typeof renderPeople==='function'?renderPeople:null;
   var wrapped=function(){if(typeof personnelView!=='undefined'&&personnelView==='salary'){render();return}if(oldRender)return oldRender.apply(this,arguments)};

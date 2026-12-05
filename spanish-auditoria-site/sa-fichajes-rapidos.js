@@ -51,6 +51,7 @@
     const periods=payrolls();
     for(const w of periods){
       if((filterPayroll&&w.id!==filterPayroll)||w.status==='PAID'||w.source_mode==='LEGACY_CONFIRM'||!w.period_start||!w.period_end||w.period_end<earliest||w.period_start>today)continue;
+      if(typeof payrollMatchesPendingScope==='function'&&!payrollMatchesPendingScope(w,today))continue;
       const sundayAdvance=advancesSunday(w),from=sundayAdvance?nextDay(w.period_start,-1):w.period_start;
       const thru=sundayAdvance?nextDay(w.period_end,-1):w.period_end;
       if(typeof employeeHasPin!=='function'||!employeeHasPin(w.employee_id))continue;
@@ -100,13 +101,14 @@
     const w=filterPayroll?payrolls().find(p=>p.id===filterPayroll):null;
     const advance=w&&advancesSunday(w)&&!window.saPayrollWeek?'<p class="sa-quick-notice">'+esc(fmtDate(w.period_end))+' · habitual adelantado</p>':'';
     const week=w&&window.saPayrollWeek?window.saPayrollWeek.content(w):'';
-    const overview=!w&&window.saPayrollWeek?window.saPayrollWeek.overview():'';
+    const scope=typeof pendingPayrollScope==='function'?pendingPayrollScope(localDay()):null;
+    const overview=!w&&window.saPayrollWeek&&!scope?window.saPayrollWeek.overview():'';
     const today=localDay(),times=typeof timeEntries==='undefined'?[]:timeEntries||[],os=typeof attendanceOverrides==='undefined'?[]:attendanceOverrides||[];
     const waiting=w&&advancesSunday(w)&&!advancesFriday(w)&&w.pay_date===today&&!rows.some(r=>r.day===today)&&
       !times.some(t=>t.employee_id===w.employee_id&&t.work_date===today&&usable(t)&&t.clock_out_at)&&
       !os.some(o=>o.employee_id===w.employee_id&&o.work_date===today&&o.status==='ABSENT');
     const pending=waiting?'<p class="sa-quick-notice">Hoy · falta cerrar el turno</p>':'';
-    dialog.innerHTML='<header class="sa-quick-head"><div><h2 id="sa-quick-title">Fichajes</h2><p>'+rows.length+' '+(rows.length===1?'día para revisar':'días para revisar')+'</p></div><button type="button" class="sa-quick-close" data-sa-action="cerrar" aria-label="Cerrar">×</button></header>'+
+    dialog.innerHTML='<header class="sa-quick-head"><div><h2 id="sa-quick-title">'+(scope&&!w?'Fichajes · Turno tarde':'Fichajes')+'</h2><p>'+rows.length+' '+(rows.length===1?'día para revisar':'días para revisar')+'</p></div><button type="button" class="sa-quick-close" data-sa-action="cerrar" aria-label="Cerrar">×</button></header>'+
       advance+pending+(message?'<p class="sa-quick-notice" role="status">'+esc(message)+'</p>':'')+
       '<div class="sa-quick-content">'+overview+(rows.length?rows.map(card).join(''):'<p class="sa-quick-empty">No hay incidencias de días cerrados en los períodos pendientes.</p>')+week+'</div>'+
       '<footer class="sa-quick-footer"><button type="button" class="sa-quick-primary" data-sa-action="lote" '+(n?'':'disabled')+'>Confirmar selección'+(n?' ('+n+')':'')+'</button></footer>';
@@ -277,6 +279,7 @@
     if(id){
       const w=payrolls().find(p=>p.id===id);
       if(!w||w.status==='PAID'||!(Number(w.unresolved_count)>0))return;
+      if(typeof payrollMatchesPendingScope==='function'&&!payrollMatchesPendingScope(w,localDay()))return;
       if(!advancesSunday(w)&&!getRows().some(r=>r.payrollId===id))return;
     }
     e.preventDefault();e.stopImmediatePropagation();open(id||null);
