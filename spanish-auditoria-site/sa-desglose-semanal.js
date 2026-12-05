@@ -14,6 +14,9 @@
   const time=v=>v&&Number.isFinite(Date.parse(v))?clocks.format(new Date(v)):'';
   const mins=v=>Math.max(0,Math.round(Number(v)||0));
   const hrs=v=>{const n=mins(v),h=Math.floor(n/60),m=n%60;return h?(h+' h'+(m?' '+String(m).padStart(2,'0'):'') ):m?m+' min':'0 h';};
+  const sign=v=>(v>0?'+':v<0?'−':'')+hrs(Math.abs(v));
+  const amount=v=>new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS',minimumFractionDigits:0,maximumFractionDigits:2}).format(v);
+  const duration=s=>{const a=s?.work_start?.slice(0,5),b=s?.work_end?.slice(0,5),m=x=>Number(x.slice(0,2))*60+Number(x.slice(3,5));return s?.active&&a&&b?(m(b)-m(a)+1440)%1440:0;};
   const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const ws=()=>typeof weeklyPayrolls==='undefined'?[]:weeklyPayrolls||[];
   const es=()=>typeof emps==='undefined'?[]:emps||[];
@@ -72,12 +75,16 @@
         ['AUTO_OK','AUTO_NO_EXTRA','APPROVED','NO_SCHEDULE'].includes(t.review_status)&&
         !['MISSING_CLOCK_OUT','ASSUMED_MISSING_PUNCH'].includes(t.anomaly_code);
       const fridayAdvance=friday&&r.d===(w.pay_date||move(w.period_end,-2))&&!!planned(r.d,shift)&&!absent(ov)&&(!marks.length||!marks.every(good));
-      const [tone,label]=status(r.d,marks,ov,shift,{today,now,advance:r.advance||(fridayAdvance&&!marks.length),prior:r.prior});
+      const sundayAdvance=r.advance&&!absent(ov)&&(!marks.length||!marks.every(good));
+      const [tone,label]=status(r.d,marks,ov,shift,{today,now,advance:(sundayAdvance||fridayAdvance)&&!marks.length,prior:r.prior});
       const actual=marks.filter(t=>!auto(t));
       const safe=actual.filter(complete);
       const accepted=(tone==='green'||tone==='blue')&&!absent(ov);
-      const hours=accepted&&!r.prior&&safe.length?hrs(safe.reduce((sum,t)=>sum+mins(t.worked_minutes??((Date.parse(t.clock_out_at)-Date.parse(t.clock_in_at))/60000)),0)):'';
-      let when=r.advance||fridayAdvance?planned(r.d,shift):absent(ov)?'':actual.map(t=>{
+      const credited=accepted&&!r.prior?safe.filter(t=>t.review_status!=='REJECTED'&&(good(t)||corrected(t))).reduce((sum,t)=>sum+mins(t.worked_minutes??((Date.parse(t.clock_out_at)-Date.parse(t.clock_in_at))/60000)),0):0;
+      const hours=credited?hrs(credited):'';
+      const due=duration(shift);
+      const advanceDue=!absent(ov)&&(sundayAdvance||fridayAdvance)?due:0;
+      let when=sundayAdvance||fridayAdvance?planned(r.d,shift):absent(ov)?'':actual.map(t=>{
         const a=time(t.clock_in_at),b=time(t.clock_out_at);
         return a||b?(a||'—')+'–'+(b||'—')+(b&&dates.format(new Date(t.clock_out_at))!==r.d?' +1':''):'';
       }).filter(Boolean).join(' · ');
@@ -91,15 +98,47 @@
         }
       }
       if(!when)when='';
-      return {...r,tone,label,when,hours,paidExtra,fridayAdvance};
+      return {...r,tone,label,when,hours,paidExtra,fridayAdvance:fridayAdvance||sundayAdvance,credited,due,advanceDue,planned:planned(r.d,shift),editable:!(w.status==='PAID'||w.source_mode==='LEGACY_CONFIRM')&&r.d<=today};
     });
+  }
+  function summary(w,rows=models(w)){
+    const regular=mins(Number(w.regular_hours||0)*60);
+    const actual=rows.reduce((n,r)=>n+r.credited,0), advanced=rows.reduce((n,r)=>n+r.advanceDue,0);
+    const rawMissing=regular-actual;
+    const left=regular-actual-advanced;
+    const awaiting=rows.some(r=>!r.prior&&r.due&&!r.advanceDue&&['En curso','Programado'].includes(r.label));
+    const noPin=typeof employeeHasPin==='function'&&!employeeHasPin(w.employee_id)&&w.status!=='PAID'&&!actual&&!advanced&&!Number(w.unresolved_count)&&Number(w.worked_minutes)===regular&&regular>0;
+    const label=w.status==='PAID'?'Pagado':noPin?'Habitual sin PIN':!rows.length?'Sin desglose':Number(w.unresolved_count)>0?'Revisar fichajes':left<=0?'Cubiertas':awaiting?'Semana en curso':'Faltan horas';
+    const tone=label==='Cubiertas'?'green':label==='Faltan horas'||label==='Revisar fichajes'?'yellow':'neutral';
+    return {regular,actual,advanced,rawMissing,left,tone,label,known:rows.length>0,noPin};
+  }
+  function compare(w,rows=models(w)){
+    const q=summary(w,rows),rate=Number(w.hourly_rate),priced=w.hourly_rate!=null&&Number.isFinite(rate);
+    const pay=mins(w.overtime_minutes??w.extra_minutes);
+    return '<div class="sa-week-totals sa-week-compare">'+
+      [['Habituales',hrs(q.regular),priced?amount(q.regular/60*rate):''],['Fichadas',q.known?hrs(q.actual):'—',q.known&&priced&&!q.noPin?amount(q.actual/60*rate):''],['Diferencia',q.known&&!q.noPin?sign(q.actual-q.regular):'—','']].map(([l,v,p])=>'<div><span>'+l+'</span><strong>'+v+'</strong>'+(p?'<small>'+escape(p)+'</small>':'')+'</div>').join('')+
+      '</div><div class="sa-week-caption"><b class="sa-week-'+q.tone+'">'+q.label+'</b>'+
+      (q.advanced?'<span>Adelantado: '+hrs(q.advanced)+'</span>':'')+
+      (pay?'<span>Extras de liquidación: '+hrs(pay)+'</span>':'')+'</div>';
   }
   function content(w){
     const rows=models(w);
-    const totals=[['Habituales',hrs(Number(w.regular_hours||0)*60)],['Trabajadas',hrs(w.worked_minutes)],['Extras',hrs(w.overtime_minutes??w.extra_minutes)],['Ausencia',hrs(w.absence_minutes)]];
-    return '<section class="sa-week-content" aria-label="Desglose semanal"><div class="sa-week-totals">'+
-      totals.map(([label,value])=>'<div><span>'+label+'</span><strong>'+value+'</strong></div>').join('')+'</div>'+
-      (rows.length?'<div class="sa-week-days">'+rows.map(r=>'<div class="sa-week-row sa-week-'+r.tone+(r.prior?' sa-week-prior':'')+'"><time datetime="'+r.d+'">'+date(r.d)+'</time><div class="sa-week-when">'+escape(r.when)+(r.prior?'<small>Solo extra</small>':r.fridayAdvance&&r.tone!=='neutral'?'<small>Habitual adelantado</small>':'')+'</div><div class="sa-week-status"><span>'+r.label+'</span>'+(r.hours||r.paidExtra?'<b>'+escape(r.hours||(r.paidExtra+' extra'))+'</b>':'')+'</div></div>').join('')+'</div>':'<p class="sa-week-empty">Sin detalle diario disponible para este período.</p>')+'</section>';
+    return '<section class="sa-week-content" aria-label="Desglose semanal">'+compare(w,rows)+
+      (rows.length?'<div class="sa-week-days">'+rows.map(r=>'<div class="sa-week-row sa-week-'+r.tone+(r.prior?' sa-week-prior':'')+'"><time datetime="'+r.d+'">'+date(r.d)+'</time><div class="sa-week-when">'+escape(r.when)+(r.prior?'<small>Solo extra</small>':r.fridayAdvance&&r.tone!=='neutral'?'<small>Habitual adelantado</small>':r.planned&&r.when!==r.planned?'<small>Habitual '+escape(r.planned)+'</small>':'')+'</div><div class="sa-week-status"><span>'+r.label+'</span>'+(r.hours||r.paidExtra?'<b>'+escape(r.hours||(r.paidExtra+' extra'))+'</b>':'')+'</div>'+
+       (r.editable?'<button class="sa-week-edit" type="button" data-sa-week-edit="'+escape(w.id)+'" data-sa-week-day="'+r.d+'" aria-label="Editar '+date(r.d)+'">Editar</button>':'')+'</div>').join('')+'</div>':'<p class="sa-week-empty">Sin detalle diario disponible para este período.</p>')+
+       '<details class="sa-week-explain"><summary>Información</summary>Fichadas incluye marcas completas y correcciones confirmadas. Su importe es a tarifa normal, no el total a pagar. No incluye horas estimadas ni adelantadas. Las liquidaciones pagadas son de solo lectura.</details></section>';
+  }
+  function overview(){
+    const today=dates.format(new Date());
+    const periods=ws(), active=es().filter(e=>e.active);
+    const open=active.map(e=>{
+      const pp=periods.filter(w=>w.employee_id===e.id&&w.source_mode!=='LEGACY_CONFIRM'&&w.period_start<=today&&w.period_end>=move(today,-8));
+      const byEnd=(a,b)=>String(b.period_end).localeCompare(String(a.period_end));
+      const due=pp.filter(w=>w.pay_date<=today&&w.status!=='PAID').sort((a,b)=>String(b.pay_date).localeCompare(String(a.pay_date)))[0];
+      return [e,due||pp.filter(w=>w.status!=='PAID').sort(byEnd)[0]||pp.sort(byEnd)[0]];
+    }).filter(x=>x[1]).map(([e,w])=>({e,w,q:summary(w)}));
+    open.sort((a,b)=>Number(b.q.tone==='yellow')-Number(a.q.tone==='yellow')||a.e.name.localeCompare(b.e.name,'es'));
+    return open.length?'<div class="sa-week-overview">'+open.map(({e,w})=>'<article class="sa-week-person"><div><b>'+escape(e.name)+'</b> <small>'+range(w.period_start,w.period_end)+'</small></div>'+compare(w)+'<button type="button" class="sa-week-open" data-sa-week-open="'+escape(w.id)+'">Ver días</button></article>').join('')+'</div>':'';
   }
   let dialog;
   function open(id){
@@ -154,5 +193,12 @@
       return result;
     };
   }
-  window.saPayrollWeek={date,range,content,models,status};
+  document.addEventListener('click',e=>{
+    const b=e.target.closest?.('[data-sa-week-edit]');
+    if(!b||typeof window.saEditAttendanceDay!=='function')return;
+    e.preventDefault();const id=b.dataset.saWeekEdit,day=b.dataset.saWeekDay;
+    if(dialog?.open)dialog.close();
+    window.saEditAttendanceDay(id,day);
+  });
+  window.saPayrollWeek={date,range,content,models,status,summary,overview};
 })();

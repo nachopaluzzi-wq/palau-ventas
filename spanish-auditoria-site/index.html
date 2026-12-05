@@ -316,12 +316,27 @@ body .kwrap .kfooter {color:#4f6a68!important;font-size:12px!important}
 #sa-quick-attendance #sa-quick-tomorrow{width:auto;display:inline;margin:0 4px 0 0}
 </style>
 <link rel="stylesheet" href="/sa-desglose-semanal.css?v=20261204_viernes_adelantado">
-<script defer src="/sa-desglose-semanal.js?v=20261204_viernes_adelantado"></script>
-<script defer src="/sa-fichajes-rapidos.js?v=20261204_viernes_adelantado"></script>
+<script defer src="/sa-desglose-semanal.js?v=20261205_comparacion"></script>
+<script defer src="/sa-fichajes-rapidos.js?v=20261205_comparacion"></script>
 <link rel="stylesheet" href="/sa-editorial.css?v=20261204_editorial">
 <script defer src="/sa-editorial.js?v=20261204_editorial"></script>
 <link rel="stylesheet" href="/sa-vista-directa.css?v=20261204_periodos">
 <script defer src="/sa-vista-directa.js?v=20261204_periodos"></script>
+<style id="sa-week-compare-style">
+.sa-week-compare{grid-template-columns:repeat(3,minmax(0,1fr))}
+.sa-week-compare small{display:block;color:#435850;font-size:11px;overflow-wrap:anywhere}
+.sa-week-caption{display:flex;flex-wrap:wrap;gap:3px 9px;align-items:center;margin:0 0 7px;font-size:12px}
+.sa-week-caption b{color:var(--tone,#39564a)}
+.sa-week-explain{font-size:12px;margin-top:7px;color:#435850}
+.sa-week-explain summary{cursor:pointer;min-height:28px}
+.sa-week-overview{display:grid;gap:6px;margin-bottom:8px}
+.sa-week-person{border:1px solid #dfe5e0;border-radius:9px;min-width:0;padding:7px;background:#fffdf9;color:#172b25}
+.sa-week-person>div:first-child{margin-bottom:4px;display:flex;gap:4px 9px;flex-wrap:wrap;align-items:baseline}
+.sa-week-person>div:first-child small{color:#435850;font-size:11px}
+.sa-week-person button{min-height:36px}
+.sa-week-row:has(.sa-week-edit){grid-template-columns:minmax(0,53px) minmax(0,1fr) minmax(0,84px) auto}
+.sa-week-edit{min-width:0!important;min-height:44px!important;padding:3px 5px!important;font-size:11px!important;line-height:1.15;white-space:nowrap}
+</style>
 </head>
 <body>
 <header><h1><span class="sa-brandmark" aria-hidden="true">S</span><span>Spanish Auditoría</span></h1><button type="button" id="logout" class="hide">Cerrar sesión</button></header>

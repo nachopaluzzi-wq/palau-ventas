@@ -97,27 +97,28 @@
     const w=filterPayroll?payrolls().find(p=>p.id===filterPayroll):null;
     const advance=w&&advancesSunday(w)&&!window.saPayrollWeek?'<p class="sa-quick-notice">'+esc(fmtDate(w.period_end))+' · habitual adelantado</p>':'';
     const week=w&&window.saPayrollWeek?window.saPayrollWeek.content(w):'';
+    const overview=!w&&window.saPayrollWeek?window.saPayrollWeek.overview():'';
     const today=localDay(),times=typeof timeEntries==='undefined'?[]:timeEntries||[],os=typeof attendanceOverrides==='undefined'?[]:attendanceOverrides||[];
     const waiting=w&&advancesSunday(w)&&!advancesFriday(w)&&w.pay_date===today&&!rows.some(r=>r.day===today)&&
       !times.some(t=>t.employee_id===w.employee_id&&t.work_date===today&&!t.is_test&&t.clock_out_at)&&
       !os.some(o=>o.employee_id===w.employee_id&&o.work_date===today&&o.status==='ABSENT');
     const pending=waiting?'<p class="sa-quick-notice">Hoy · falta cerrar el turno</p>':'';
-    dialog.innerHTML='<header class="sa-quick-head"><div><h2 id="sa-quick-title">Incidencias de fichaje</h2><p>'+rows.length+' '+(rows.length===1?'día para revisar':'días para revisar')+'</p></div><button type="button" class="sa-quick-close" data-sa-action="cerrar" aria-label="Cerrar">×</button></header>'+
+    dialog.innerHTML='<header class="sa-quick-head"><div><h2 id="sa-quick-title">Fichajes</h2><p>'+rows.length+' '+(rows.length===1?'día para revisar':'días para revisar')+'</p></div><button type="button" class="sa-quick-close" data-sa-action="cerrar" aria-label="Cerrar">×</button></header>'+
       advance+pending+(message?'<p class="sa-quick-notice" role="status">'+esc(message)+'</p>':'')+
-      '<div class="sa-quick-content">'+(rows.length?rows.map(card).join(''):'<p class="sa-quick-empty">No hay incidencias de días cerrados en los períodos pendientes.</p>')+week+'</div>'+
+      '<div class="sa-quick-content">'+overview+(rows.length?rows.map(card).join(''):'<p class="sa-quick-empty">No hay incidencias de días cerrados en los períodos pendientes.</p>')+week+'</div>'+
       '<footer class="sa-quick-footer"><button type="button" class="sa-quick-primary" data-sa-action="lote" '+(n?'':'disabled')+'>Confirmar selección'+(n?' ('+n+')':'')+'</button></footer>';
   }
   function ask(arr,mode){
     if(!arr.length)return;
     op={arr,mode};
-    const absent=mode==='ausencia';
-    dialog.innerHTML='<header class="sa-quick-head"><div><h2 id="sa-quick-title">'+(absent?'Confirmar ausencia':'Confirmar horario trabajado')+'</h2><p>'+(absent?'No se cargarán horas trabajadas.':'Confirmá solo si ese horario se trabajó. No se aprueban extras.')+'</p></div></header>'+
+    const absent=mode==='ausencia',clear=mode==='quitar_ausencia';
+    dialog.innerHTML='<header class="sa-quick-head"><div><h2 id="sa-quick-title">'+(clear?'Quitar ausencia':absent?'Confirmar ausencia':'Confirmar horario trabajado')+'</h2><p>'+(clear?'El día vuelve a quedar disponible para corregir.':absent?'No se cargarán horas trabajadas.':'Confirmá solo si ese horario se trabajó. No se aprueban extras.')+'</p></div></header>'+
       '<div class="sa-quick-content">'+arr.map(r=>'<div class="sa-quick-confirmation"><b>'+esc(r.e.name)+' · '+fmtDate(r.day)+'</b><span>'+esc(absent?'Registrar ausencia':reviewText(r))+'</span></div>').join('')+
       '<label class="sa-quick-reason" for="sa-quick-reason">Motivo opcional</label><input id="sa-quick-reason" type="text" maxlength="180" placeholder="Agregar nota"></div>'+
-      '<footer class="sa-quick-footer sa-quick-row"><button type="button" data-sa-action="volver">Volver</button><button type="button" class="sa-quick-primary" data-sa-action="guardar">'+(absent?'Confirmar ausencia':'Guardar '+(arr.length===1?'fichaje':arr.length+' fichajes'))+'</button></footer>';
+      '<footer class="sa-quick-footer sa-quick-row"><button type="button" data-sa-action="volver">Volver</button><button type="button" class="sa-quick-primary" data-sa-action="guardar">'+(clear?'Quitar ausencia':absent?'Confirmar ausencia':'Guardar '+(arr.length===1?'fichaje':arr.length+' fichajes'))+'</button></footer>';
   }
   function edit(row){
-    if(row.p.kind==='manual'&&!row.t){dialog.close();if(typeof timeReviewScreen==='function')timeReviewScreen(row.e.id);return;}
+    if(row.p.kind==='manual'&&!row.t&&!row.manualEntry){dialog.close();if(typeof timeReviewScreen==='function')timeReviewScreen(row.e.id);return;}
     const h=(v,f)=>v?fmtTime(v):f?fmtTime(f):'';
     const dayOut=row.t?.clock_out_at||row.p.out;
     op={arr:[row],mode:'editar'};
@@ -146,7 +147,7 @@
     const expected=row.t?[row.t]:[];
     if(current.length!==expected.length||(row.t&&(current[0]?.id!==row.t.id||!eq(current[0].updated_at,row.t.updated_at))))throw Error('El fichaje cambió. Volvé a revisar.');
     if((over[0]?.status||null)!==row.overrideStatus)throw Error('Cambió el estado de asistencia.');
-    if(mode==='ausencia'||mode==='editar')return;
+    if(mode==='ausencia'||mode==='editar'||mode==='quitar_ausencia')return;
     const s=ss.length===1?ss[0]:null;
     let p=proposal(row.day,s,current);
     if(row.prior&&!p&&!isPriorReal(current[0])){
@@ -159,7 +160,8 @@
     const reason=(mode==='ausencia'?'Ausencia confirmada por Administración':mode==='editar'?'Horario corregido por Administración':'Horario trabajado confirmado por Administración')+(note?': '+note:'');
     const times=mode==='editar'?manual:row.p;
     let r;
-    if(mode==='ausencia')r=await sb.rpc('audit_set_attendance_override',{p_employee_id:row.e.id,p_work_date:row.day,p_status:'ABSENT',p_reason:reason});
+    if(mode==='quitar_ausencia')r=await sb.rpc('audit_set_attendance_override',{p_employee_id:row.e.id,p_work_date:row.day,p_status:'CLEAR',p_reason:'Ausencia quitada por Administración'});
+    else if(mode==='ausencia')r=await sb.rpc('audit_set_attendance_override',{p_employee_id:row.e.id,p_work_date:row.day,p_status:'ABSENT',p_reason:reason});
     else if(row.t)r=await sb.rpc('audit_review_time_entry',{p_entry_id:row.t.id,p_action:'CORRECT',p_approved_minutes:mode==='editar'?null:0,p_clock_in_at:times.in,p_clock_out_at:times.out,p_reason:reason});
     else r=await sb.rpc('audit_admin_add_time_entry',{p_employee_id:row.e.id,p_work_date:row.day,p_clock_in_at:times.in,p_clock_out_at:times.out,p_reason:reason});
     if(r.error)throw Error(r.error.message||'El sistema no confirmó el guardado.');
@@ -237,7 +239,27 @@
     }
     selected=new Set();op=null;rows=[];render();dialog.showModal();fillRows();
   }
+  function editDay(id,day){
+    const w=payrolls().find(x=>x.id===id), e=(typeof emps==='undefined'?[]:emps).find(x=>x.id===w?.employee_id);
+    if(!w||!e||w.status==='PAID'||w.source_mode==='LEGACY_CONFIRM'||day>localDay())return;
+    const prior=advancesSunday(w)&&nextDay(w.period_start,-1)===day;
+    if(!prior&&(day<w.period_start||day>w.period_end||payrolls().some(x=>x.status==='PAID'&&x.employee_id===e.id&&x.period_start<=day&&x.period_end>=day)))return;
+    const marks=(typeof timeEntries==='undefined'?[]:timeEntries).filter(t=>t.employee_id===e.id&&t.work_date===day&&!t.is_test);
+    if(marks.length>1){if(dialog?.open)dialog.close();timeReviewScreen(e.id);return;}
+    const shift=(typeof schedules==='undefined'?[]:schedules).find(s=>s.employee_id===e.id&&Number(s.iso_weekday)===(new Date(day+'T12:00Z').getUTCDay()||7));
+    const o=(typeof attendanceOverrides==='undefined'?[]:attendanceOverrides).find(a=>a.employee_id===e.id&&a.work_date===day);
+    const t=marks[0]||null, slot=shiftTimes(day,shift,t);
+    if(!dialog?.open)open(id);else filterPayroll=id;
+    const row={key:e.id+'|'+day,day,e,t,p:proposal(day,shift,marks)||{kind:'manual',label:'Editar horario',in:slot?.in,out:slot?.out},canAbsent:!!slot,pay:w.pay_date,schedule:shift,overrideStatus:o?.status||null,prior,payrollId:id,manualEntry:true};
+    if(o?.status==='ABSENT'){ask([row],'quitar_ausencia');return;}
+    edit(row);
+  }
+  window.saEditAttendanceDay=editDay;
   window.saQuickAttendance=open;
+  if(typeof timeReviewScreen==='function'){
+    const original=timeReviewScreen;
+    timeReviewScreen=function(eid){return eid?original.apply(this,arguments):open();};
+  }
   function labelShortcut(){
     const b=document.getElementById('v5Review');
     if(b&&!b.dataset.saRapid){b.dataset.saRapid='1';b.textContent='Resolver fichajes';}
