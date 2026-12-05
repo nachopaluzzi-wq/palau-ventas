@@ -3770,9 +3770,19 @@ function addDaysISO(iso,n){
  let d=new Date(iso+'T12:00:00');d.setDate(d.getDate()+n);return localISODate(d)
 }
 let attendanceWeekOffset=0;
-async function moveAttendanceWeek(delta,view='people'){
+function moveAttendanceWeek(delta,view='people',eid=''){
  const next=delta===0?0:Math.max(-104,Math.min(52,attendanceWeekOffset+delta));
- if(next===attendanceWeekOffset){if(view==='review')timeReviewScreen();return}
+ return loadAttendanceWeek(next,view,eid);
+}
+function showAttendanceWeekForDay(eid,day){
+ const dayMs=Date.parse(String(day||'')+'T12:00:00Z');
+ const startMs=Date.parse(calendarSaturdayWeek().start+'T12:00:00Z');
+ return Number.isFinite(dayMs)&&Number.isFinite(startMs)
+   ? loadAttendanceWeek(attendanceWeekOffset+Math.floor((dayMs-startMs)/(7*86400000)),'review',eid)
+   : timeReviewScreen(eid);
+}
+async function loadAttendanceWeek(next,view,eid=''){
+ if(next===attendanceWeekOffset){if(view==='review')timeReviewScreen(eid);return}
  const current=attendanceWeekOffset;
  const base=addDaysISO(localISODate(),next*7),d=new Date(base+'T12:00:00');
  const start=addDaysISO(base,-((d.getDay()-6+7)%7)),end=addDaysISO(start,7);
@@ -3784,7 +3794,7 @@ async function moveAttendanceWeek(delta,view='people'){
   timeEntries=Array.from(merged.values());
   attendanceWeekOffset=next;
   renderPeople();
-  if(view==='review')timeReviewScreen()
+  if(view==='review')timeReviewScreen(eid)
  }catch(e){attendanceWeekOffset=current;A('No se pudo cargar la semana: '+(e.message||e))}
 }
 function calendarSaturdayWeek(){
@@ -4867,7 +4877,22 @@ async function markWeeklyPayrollPaid(id){
 function timeDebtLabel(s){
  return {OPEN:'PENDIENTE',CHARGED:'COBRADA',COMPENSATED:'COMPENSADA',WAIVED:'PERDONADA',NONE:'—'}[s]||s
 }
+function attendanceEntryIsPaid(t){
+ if(!t||!t.work_date)return false;
+ return (weeklyPayrolls||[]).some(w=>w.employee_id===t.employee_id&&w.status==='PAID'&&w.period_start<=t.work_date&&t.work_date<=w.period_end);
+}
+async function attendanceMayEdit(t){
+ const locked='Ese fichaje pertenece a un período pagado y es de solo consulta.';
+ if(!t||!t.work_date||attendanceEntryIsPaid(t)){A(locked);return false;}
+ try{
+  const r=await sb.from('audit_weekly_payrolls').select('id').eq('employee_id',t.employee_id).eq('status','PAID').lte('period_start',t.work_date).gte('period_end',t.work_date).limit(1);
+  if(r.error)throw Error(r.error.message);
+  if((r.data||[]).length){A(locked);return false;}
+  return true;
+ }catch(_e){A('No pude verificar si el período está pagado. No se guardaron cambios.');return false;}
+}
 function timeEntryAuditCard(t){
+ const paid=attendanceEntryIsPaid(t);
  let flag=t.review_status==='REVIEW'&&!t.is_test,
      turn=t.actual_shift_code==='MORNING'?'Mañana':t.actual_shift_code==='AFTERNOON'?'Tarde':'—',
      hasDebt=Number(t.time_debt_minutes||0)>0,
@@ -4882,9 +4907,9 @@ function timeEntryAuditCard(t){
   (t.auto_closed?'<div class="small warn">Salida automática al horario habitual: extra = 0.</div>':'')+
   (flag?'<div class="small bad">Extra atípica: requiere revisión antes de liquidar.</div>':'')+
   '<div class="row" style="margin-top:8px">'+
-   (flag?'<button class="primary" data-id="'+esc(t.id)+'" onclick="approveTimeEntry(this.dataset.id)">Aprobar</button><button data-id="'+esc(t.id)+'" onclick="rejectTimeEntry(this.dataset.id)">Rechazar</button>':'')+
+   (flag&&!paid?'<button class="primary" data-id="'+esc(t.id)+'" onclick="approveTimeEntry(this.dataset.id)">Aprobar</button><button data-id="'+esc(t.id)+'" onclick="rejectTimeEntry(this.dataset.id)">Rechazar</button>':'')+
    (debtOpen?'<button data-id="'+esc(t.id)+'" data-action="CHARGED" onclick="resolveTimeDebt(this.dataset.id,this.dataset.action)">Cobrar</button><button data-id="'+esc(t.id)+'" data-action="COMPENSATED" onclick="resolveTimeDebt(this.dataset.id,this.dataset.action)">Compensar</button><button data-id="'+esc(t.id)+'" data-action="WAIVED" onclick="resolveTimeDebt(this.dataset.id,this.dataset.action)">Perdonar</button>':'')+
-   '<button data-id="'+esc(t.id)+'" onclick="correctTimeEntryForm(this.dataset.id)">Corregir</button></div></div>'
+   (paid?'<span class="small muted">Período pagado · ficha de solo consulta</span>':'<button data-id="'+esc(t.id)+'" onclick="correctTimeEntryForm(this.dataset.id)">Corregir</button>')+'</div></div>'
 }
 function timeReviewScreen(eid=''){
  let week=calendarSaturdayWeek();
@@ -4897,7 +4922,7 @@ function timeReviewScreen(eid=''){
    (rows.length?rows.map(timeEntryAuditCard).join(''):'<div class="empty">Sin fichajes esta semana.</div>')+
   '</div></details>'
  }).join('');
- M('<div class="row between"><div><h3>Fichajes · semana</h3><div class="small muted">'+workDateLabel(week.start)+' → '+workDateLabel(addDaysISO(week.end,-1))+' · horario 24 h</div></div><button onclick="openPunchApp()">Abrir fichaje</button></div><div class="row" style="gap:6px;flex-wrap:wrap;margin:8px 0 12px"><button onclick="moveAttendanceWeek(-1,\'review\')">← Anterior</button><button onclick="moveAttendanceWeek(0,\'review\')">Actual</button><button onclick="moveAttendanceWeek(1,\'review\')">Siguiente →</button></div>'+
+ M('<div class="row between"><div><h3>Fichajes · semana</h3><div class="small muted">'+workDateLabel(week.start)+' → '+workDateLabel(addDaysISO(week.end,-1))+' · horario 24 h</div></div><button onclick="openPunchApp()">Abrir fichaje</button></div><div class="row" style="gap:6px;flex-wrap:wrap;margin:8px 0 12px"><button data-emp="'+esc(eid)+'" onclick="moveAttendanceWeek(-1,\'review\',this.dataset.emp)">← Anterior</button><button data-emp="'+esc(eid)+'" onclick="moveAttendanceWeek(0,\'review\',this.dataset.emp)">Actual</button><button data-emp="'+esc(eid)+'" onclick="moveAttendanceWeek(1,\'review\',this.dataset.emp)">Siguiente →</button></div>'+
  (groups||'<div class="empty">Sin empleados activos.</div>'))
 }
 async function resolveTimeDebt(id,action){
@@ -4910,24 +4935,29 @@ async function resolveTimeDebt(id,action){
 }
 async function approveTimeEntry(id){
  let t=timeEntries.find(x=>x.id===id);if(!t)return;
+ if(!await attendanceMayEdit(t))return;
  let r=await sb.rpc('audit_review_time_entry',{p_entry_id:id,p_action:'APPROVE',p_approved_minutes:t.overtime_minutes,p_reason:'Aprobado por Administración',p_clock_in_at:null,p_clock_out_at:null});
  if(r.error)return A(r.error.message);X();await loadPeople();timeReviewScreen(t.employee_id)
 }
 async function rejectTimeEntry(id){
  let t=timeEntries.find(x=>x.id===id);if(!t)return;
+ if(!await attendanceMayEdit(t))return;
  let reason=prompt('Motivo del rechazo:','Extra no autorizada');if(reason===null)return;
  let r=await sb.rpc('audit_review_time_entry',{p_entry_id:id,p_action:'REJECT',p_approved_minutes:0,p_reason:reason||'Extra rechazada',p_clock_in_at:null,p_clock_out_at:null});
  if(r.error)return A(r.error.message);X();await loadPeople();timeReviewScreen(t.employee_id)
 }
 function correctTimeEntryForm(id){
  let t=timeEntries.find(x=>x.id===id),e=employeeById(t?.employee_id);if(!t)return;
+ if(attendanceEntryIsPaid(t))return A('Ese fichaje pertenece a un período pagado y es de solo consulta.');
  M('<h3>Corregir fichaje · '+esc(e?.name||'')+'</h3><p class="small muted">Queda auditado.</p><label>Entrada</label><input id="tcIn" type="datetime-local" value="'+esc(localDateTimeInput(t.clock_in_at))+'"><label>Salida</label><input id="tcOut" type="datetime-local" value="'+esc(localDateTimeInput(t.clock_out_at))+'"><label>Motivo</label><input id="tcReason"><button id="tcSave" class="primary" style="width:100%;margin-top:12px" data-id="'+esc(id)+'" onclick="saveTimeCorrection(this.dataset.id)">Guardar</button>')
 }
 async function saveTimeCorrection(id){
+ const t=timeEntries.find(x=>x.id===id);if(!t)return;
+ if(!await attendanceMayEdit(t))return;
  if(!tcIn.value||!tcOut.value||!tcReason.value.trim())return A('Entrada, salida y motivo son obligatorios.');
  let toIso=x=>new Date(x+':00-03:00').toISOString();
  busyBtn('tcSave',true);
- try{let r=await sb.rpc('audit_review_time_entry',{p_entry_id:id,p_action:'CORRECT',p_approved_minutes:null,p_reason:tcReason.value.trim(),p_clock_in_at:toIso(tcIn.value),p_clock_out_at:toIso(tcOut.value)});if(r.error)return A(r.error.message);X();await loadPeople();timeReviewScreen()}
+ try{let r=await sb.rpc('audit_review_time_entry',{p_entry_id:id,p_action:'CORRECT',p_approved_minutes:null,p_reason:tcReason.value.trim(),p_clock_in_at:toIso(tcIn.value),p_clock_out_at:toIso(tcOut.value)});if(r.error)return A(r.error.message);X();await loadPeople();showAttendanceWeekForDay(t.employee_id,t.work_date)}
  finally{busyBtn('tcSave',false)}
 }
 function advancesForm(eid){

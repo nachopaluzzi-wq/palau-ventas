@@ -121,7 +121,7 @@
       '<footer class="sa-quick-footer sa-quick-row"><button type="button" data-sa-action="volver">Volver</button><button type="button" class="sa-quick-primary" data-sa-action="guardar">'+(clear?'Quitar ausencia':absent?'Confirmar ausencia':'Guardar '+(arr.length===1?'fichaje':arr.length+' fichajes'))+'</button></footer>';
   }
   function edit(row){
-    if(row.p.kind==='manual'&&!row.t&&!row.manualEntry){dialog.close();if(typeof timeReviewScreen==='function')timeReviewScreen(row.e.id);return;}
+    if(row.p.kind==='manual'&&!row.t&&!row.manualEntry){dialog.close();if(typeof showAttendanceWeekForDay==='function')showAttendanceWeekForDay(row.e.id,row.day);else if(typeof timeReviewScreen==='function')timeReviewScreen(row.e.id);return;}
     const h=(v,f)=>v?fmtTime(v):f?fmtTime(f):'';
     const dayOut=row.t?.clock_out_at||row.p.out;
     op={arr:[row],mode:'editar'};
@@ -248,7 +248,7 @@
     const prior=advancesSunday(w)&&nextDay(w.period_start,-1)===day;
     if(!prior&&(day<w.period_start||day>w.period_end||payrolls().some(x=>x.status==='PAID'&&x.employee_id===e.id&&x.period_start<=day&&x.period_end>=day)))return;
     const marks=(typeof timeEntries==='undefined'?[]:timeEntries).filter(t=>t.employee_id===e.id&&t.work_date===day&&usable(t));
-    if(marks.length>1){if(dialog?.open)dialog.close();timeReviewScreen(e.id);return;}
+    if(marks.length>1){if(dialog?.open)dialog.close();if(typeof showAttendanceWeekForDay==='function')showAttendanceWeekForDay(e.id,day);else timeReviewScreen(e.id);return;}
     const shift=(typeof schedules==='undefined'?[]:schedules).find(s=>s.employee_id===e.id&&Number(s.iso_weekday)===(new Date(day+'T12:00Z').getUTCDay()||7));
     const o=(typeof attendanceOverrides==='undefined'?[]:attendanceOverrides).find(a=>a.employee_id===e.id&&a.work_date===day);
     const t=marks[0]||null, slot=shiftTimes(day,shift,t);
