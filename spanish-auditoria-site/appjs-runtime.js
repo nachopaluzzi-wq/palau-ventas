@@ -3738,7 +3738,7 @@ async function loadPeople(){
   sb.from('audit_payroll_snapshot').select('*').order('sort_order',{ascending:true}),
   sb.from('audit_advance_accounts').select('*').order('employee_name',{ascending:true}).order('advance_date',{ascending:false}),
   sb.from('audit_employee_schedules').select('*').order('iso_weekday',{ascending:true}),
-  sb.from('audit_time_entries').select('*').gte('work_date',cutoff).order('work_date',{ascending:false}).order('clock_in_at',{ascending:false}).limit(800),
+  sb.from('audit_time_entries').select('*').or('anomaly_code.is.null,anomaly_code.neq.DUPLICATE_PUNCH_VOID').gte('work_date',cutoff).order('work_date',{ascending:false}).order('clock_in_at',{ascending:false}).limit(800),
   sb.from('audit_weekly_payrolls').select('*').order('pay_date',{ascending:false}).limit(300),
   sb.from('audit_employee_vacations').select('*').order('entitlement_year',{ascending:false}).order('start_date',{ascending:false}),
   sb.from('audit_employee_vacation_balances').select('*'),
@@ -3777,7 +3777,7 @@ async function moveAttendanceWeek(delta,view='people'){
  const base=addDaysISO(localISODate(),next*7),d=new Date(base+'T12:00:00');
  const start=addDaysISO(base,-((d.getDay()-6+7)%7)),end=addDaysISO(start,7);
  try{
-  const r=await sb.from('audit_time_entries').select('*').gte('work_date',start).lt('work_date',end).order('work_date',{ascending:false}).limit(800);
+  const r=await sb.from('audit_time_entries').select('*').or('anomaly_code.is.null,anomaly_code.neq.DUPLICATE_PUNCH_VOID').gte('work_date',start).lt('work_date',end).order('work_date',{ascending:false}).limit(800);
   if(r.error)throw new Error(r.error.message);
   const merged=new Map(timeEntries.map(t=>[t.id,t]));
   for(const entry of r.data||[])merged.set(entry.id,entry);
@@ -5251,7 +5251,7 @@ async function kioskPunch(){
   const geo=policy.geofence_enabled?await kioskPunchPosition():null;
   msg.textContent='Registrando…';
   let x=await kioskApi('punch',{token:kioskToken,geo}),r=x.result,isIn=r.action==='CLOCK_IN';
-  document.getElementById('kDoneText').textContent=isIn?'Entrada registrada':'Salida registrada';
+  document.getElementById('kDoneText').textContent=isIn?(r.duplicate?'Entrada ya registrada':'Entrada registrada'):(r.duplicate?'Salida ya registrada':'Salida registrada');
   document.getElementById('kDoneSub').textContent=kioskFmtTime(isIn?r.clock_in_at:r.clock_out_at)+(r.shift_changed?' · cambio de turno detectado':'');
   kioskShow('kDone');
   kioskToken='';kioskEmployee=null;

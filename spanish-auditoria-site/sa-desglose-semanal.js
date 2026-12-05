@@ -34,11 +34,12 @@
     if(absent(ov))return ['blue','Ausencia confirmada'];
     if(marks.some(auto))return ['red','Automático'];
     if(marks.length){
-      const live=marks.length===1&&d===today&&!marks[0].clock_out_at&&!!marks[0].clock_in_at;
+      const live=marks.length===1&&!marks[0].clock_out_at&&!!marks[0].clock_in_at;
       if(live){
         const st=String(shift?.work_start||'').slice(0,5),et=String(shift?.work_end||'').slice(0,5);
-        const endAt=et?Date.parse((et<st?move(d,1):d)+'T'+et+':00-03:00'):0;
+        const endAt=Date.parse(marks[0].scheduled_end_at)||(et?Date.parse((et<st?move(d,1):d)+'T'+et+':00-03:00'):0);
         if(now<endAt)return ['neutral','En curso'];
+        return ['yellow','Falta salida'];
       }
       if(marks.some(t=>!complete(t)||t.review_status==='REVIEW'&&!corrected(t)
           ||(!corrected(t)&&['MISSING_CLOCK_OUT','POSSIBLE_DOUBLE_TAP'].includes(t.anomaly_code))))return ['yellow','Defectuoso'];
@@ -58,7 +59,7 @@
   function models(w,ctx={}){
     const now=ctx.now??Date.now(),today=dates.format(new Date(now));
     const roster=(ctx.shifts||ss()).filter(s=>s.employee_id===w.employee_id);
-    const entries=(ctx.entries||ts()).filter(t=>t.employee_id===w.employee_id&&!t.is_test);
+    const entries=(ctx.entries||ts()).filter(t=>t.employee_id===w.employee_id&&!t.is_test&&t.anomaly_code!=='DUPLICATE_PUNCH_VOID');
     const overrides=(ctx.overrides||os()).filter(o=>o.employee_id===w.employee_id);
     const friday=w.calculation_version==='v4-friday-sunday-advance';
     const advance=friday||w.calculation_version==='v3-sunday-advance';
