@@ -4656,6 +4656,25 @@ async function quickHourlyRateSave(eid){
  }finally{busyBtn('quickHourlySave',false)}
 }
 
+function payrollExtraNeedsReview(w){
+ return !!w&&['OPEN','DUE'].includes(w.status)&&w.source_mode==='AUTO'&&w.pay_schedule==='SATURDAY'&&
+  w.pay_date>='2026-12-12'&&w.overtime_source!=='MANUAL'&&Number(w.extra_minutes)>0;
+}
+async function decidePayrollSuggestedExtras(id, include){
+ const w=weeklyPayrolls.find(x=>x.id===id);
+ if(!payrollExtraNeedsReview(w))return A('Actualizá la liquidación y volvé a revisar.');
+ const source=Number(w.extra_minutes);
+ const reason=include?'Extras de fichaje revisadas y confirmadas por Administración.':'Administración confirmó liquidar sin horas extra.';
+ busyBtn('payExtraNone',true);busyBtn('payExtraAccept',true);
+ try{
+  const last=await sb.from('audit_weekly_payrolls').select('id,status,source_mode,pay_schedule,pay_date,overtime_source,extra_minutes,base_amount').eq('id',id).single();
+  if(last.error||!payrollExtraNeedsReview(last.data)||Number(last.data.extra_minutes)!==source||Number(last.data.base_amount)!==Number(w.base_amount))
+   return A('La liquidación cambió. Actualizala antes de confirmar.');
+  const r=await sb.rpc('audit_set_weekly_manual_overtime',{p_payroll_id:id,p_hours:include?source/60:0,p_reason:reason});
+  if(r.error)return A(r.error.message);
+  await loadPeople();payrollDetail(id);
+ }finally{busyBtn('payExtraNone',false);busyBtn('payExtraAccept',false)}
+}
 function payrollDetail(id){
  const w=weeklyPayrolls.find(x=>x.id===id);if(!w)return A('Liquidación no encontrada.');
  const e=employeeById(w.employee_id),name=esc(e?.name||'Empleado');
@@ -4719,6 +4738,10 @@ function payrollDetail(id){
    return '<div style="margin-top:9px"><label style="display:block;margin-bottom:4px">Adelanto '+fmt(a.advance_date)+' · Saldo '+money(a.balance)+(plan.dated?' · '+esc(String(a.reason||'').split(' (')[0]):quotaLabel)+'</label>'+scheduled+
    '<input type="text" inputmode="decimal" class="wpAdvanceAmount" data-advance-id="'+esc(a.id)+'" value="'+esc(decimalInputValue(planned))+'" style="width:100%;min-height:45px" oninput="weeklyPayCalc()" aria-label="Descuento del adelanto '+esc(fmt(a.advance_date))+'"></div>'
   }).join('')+'</div>':'';
+ const extraDecision=payrollExtraNeedsReview(w)?
+  '<div class="calc" style="margin:8px 0;padding:10px"><b>'+minsText(w.extra_minutes)+' sugeridas · no incluidas</b>'+
+  '<div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:7px"><button type="button" id="payExtraNone" data-id="'+esc(w.id)+'" style="flex:1 1 auto;min-height:44px" onclick="decidePayrollSuggestedExtras(this.dataset.id,false)">Sin extras</button>'+
+  '<button type="button" id="payExtraAccept" data-id="'+esc(w.id)+'" style="flex:1 1 auto;min-height:44px" onclick="decidePayrollSuggestedExtras(this.dataset.id,true)">Confirmar extras</button></div></div>':'';
  const canEditExtras=!history&&['OPEN','DUE'].includes(w.status);
  const extrasEdit=canEditExtras?
   '<div style="border:1px solid #dbe3ec;border-radius:12px;padding:12px;margin:12px 0;background:#f8fafc">'+
@@ -4767,8 +4790,8 @@ function payrollDetail(id){
   (e?.active&&w.status!=='PAID'?'<button type="button" data-id="'+esc(e.id)+'" style="min-height:39px;margin-bottom:7px" onclick="quickHourlyRateForm(this.dataset.id)">Editar valor hora</button>':'')+
   '<div class="small muted" style="margin:3px 0 8px">Base '+money(w.base_amount)+' + extras '+money(w.overtime_amount)+
   (Number(w.other_discounts||0)>0?' − '+((w.notes&&/Pago parcial ya entregado/i.test(w.notes))?'pago parcial entregado':'otros')+' '+money(w.other_discounts):'')+'</div>'+
-  ledgerDetail+
-  (entries.length&&w.overtime_source==='AUTO'?'<details style="margin:10px 0;border:1px solid #dbe3ec;border-radius:11px;padding:11px"><summary style="cursor:pointer;font-weight:650">Ajustar extras provenientes del fichaje</summary>'+extrasEdit+'</details>':extrasEdit)+action+breakdown+'</div>');
+  ledgerDetail+extraDecision+
+  (entries.length&&w.overtime_source==='AUTO'?'<details style="margin:10px 0;border:1px solid #dbe3ec;border-radius:11px;padding:11px"><summary style="cursor:pointer;font-weight:650">Editar horas extra</summary>'+extrasEdit+'</details>':extrasEdit)+action+breakdown+'</div>');
  if(ready||canEditExtras)weeklyPayCalc();
 }
 
@@ -4798,7 +4821,7 @@ function weeklyPayCalc(){
   '<div style="font-size:27px;font-weight:850;line-height:1.2">'+money(Math.max(0,gross-alloc.total))+'</div>'+
   (alloc.total>0?'<div class="row between"><span>Descuento de '+alloc.allocations.length+' adelanto(s)</span><b>−'+money(alloc.total)+'</b></div>':'')+
   (error?'<div class="bad" role="alert">'+esc(error)+'</div>':'');
- const btn=document.getElementById('wpSave');if(btn)btn.disabled=!!error||extraChanged||Number(w.unresolved_count||0)>0;
+ const btn=document.getElementById('wpSave');if(btn)btn.disabled=!!error||extraChanged||Number(w.unresolved_count||0)>0||payrollExtraNeedsReview(w);
 }
 
 
@@ -4837,6 +4860,7 @@ async function savePayrollOvertimeBeforePay(id){
 async function markWeeklyPayrollPaid(id){
  const w=weeklyPayrolls.find(x=>x.id===id);if(!w)return;
  if(!payrollCanLiquidate(w))return A('Esta liquidación no está habilitada para pagar todavía.');
+ if(payrollExtraNeedsReview(w))return A('Revisá las horas extra antes de liquidar.');
  if(Number(w.unresolved_count||0)>0)return A('Resolvé las incidencias antes de registrar el pago.');
  const edit=document.getElementById('wpExtraHours');
  if(edit){
@@ -7338,6 +7362,7 @@ function weeklyPayCalc(){
  const reviewCount=payrollReviewCount(w);
  if(!error&&reviewCount>0)error='No se puede liquidar: hay '+reviewCount+' fichaje(s) en revisión dentro del período.';
  if(!error&&alloc.total>gross+.009)error='La suma de descuentos supera el sueldo disponible.';
+ if(!error&&payrollExtraNeedsReview(w))error='Confirmá si corresponde pagar extras.';
  const used=new Map(alloc.allocations.map(x=>[String(x.advance_id),Number(x.amount||0)]));
  const debt=loans.reduce((n,a)=>n+Number(a.balance||0),0);
  const breakdown=loans.map(a=>'<div class="row between" style="gap:8px;padding:4px 0"><span>Adelanto '+fmt(a.advance_date)+' · descuento '+money(used.get(String(a.id))||0)+'</span><b>Queda '+money(Math.max(0,Number(a.balance||0)-(used.get(String(a.id))||0)))+'</b></div>').join('');
@@ -7348,7 +7373,7 @@ function weeklyPayCalc(){
   (loans.length?'<div style="border-top:1px solid #dbe3ec;margin-top:7px;padding-top:5px">'+breakdown+'</div>':'')+
   '<div class="row between" style="margin-top:6px"><span>Descuento total</span><b>−'+money(alloc.total)+'</b></div><div class="row between"><b>Deuda total restante</b><b>'+money(Math.max(0,debt-alloc.total))+'</b></div><div class="row between" style="font-size:19px;margin-top:8px"><b>A entregar</b><b>'+money(Math.max(0,gross-alloc.total))+'</b></div>'+
   (changed?'<div class="small warn">El total de extras editado todavía no se guardó.</div>':'')+(error?'<div class="bad" role="alert">'+esc(error)+'</div>':'');
- const save=document.getElementById('wpSave');if(save)save.disabled=!!error||changed||Number(w.unresolved_count||0)>0
+ const save=document.getElementById('wpSave');if(save)save.disabled=!!error||changed||Number(w.unresolved_count||0)>0||payrollExtraNeedsReview(w)
 }
 const spanishPayrollDetailCore=payrollDetail;
 payrollDetail=function(id){
