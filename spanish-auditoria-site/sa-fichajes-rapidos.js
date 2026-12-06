@@ -35,6 +35,8 @@
       return out('Posible doble toque',entry,slot.out);
     return {kind:'manual',label:'Horario distinto del turno',in:null,out:null};
   }
+  const calendarWeekend=w=>w?.calculation_version==='v6-saturday-calendar';
+  const priorCarry=(w,d)=>calendarWeekend(w)&&d>=nextDay(w.period_start,-2)&&d<w.period_start;
   const advancesFriday=w=>w?.calculation_version==='v4-friday-sunday-advance';
   const advancesSunday=w=>advancesFriday(w)||w?.calculation_version==='v3-sunday-advance';
   const isPriorReal=t=>!!(t?.clock_in_at&&t?.clock_out_at)&&!t.auto_closed&&['EMPLOYEE','ADMIN'].includes(t.close_source)&&
@@ -52,12 +54,12 @@
     for(const w of periods){
       if((filterPayroll&&w.id!==filterPayroll)||w.status==='PAID'||w.source_mode==='LEGACY_CONFIRM'||!w.period_start||!w.period_end||w.period_end<earliest||w.period_start>today)continue;
       if(typeof payrollMatchesPendingScope==='function'&&!payrollMatchesPendingScope(w,today))continue;
-      const sundayAdvance=advancesSunday(w),from=sundayAdvance?nextDay(w.period_start,-1):w.period_start;
-      const thru=sundayAdvance?nextDay(w.period_end,-1):w.period_end;
+      const sundayAdvance=advancesSunday(w),calendar=calendarWeekend(w),from=calendar?nextDay(w.period_start,-2):sundayAdvance?nextDay(w.period_start,-1):w.period_start;
+      const thru=calendar?nextDay(w.period_end,-2):sundayAdvance?nextDay(w.period_end,-1):w.period_end;
       if(typeof employeeHasPin!=='function'||!employeeHasPin(w.employee_id))continue;
       const e=people.get(w.employee_id);if(!e)continue;
       for(let day=from>earliest?from:earliest;day<=thru&&day<=today;day=nextDay(day)){
-        const prior=sundayAdvance&&day===from;
+        const carry=priorCarry(w,day),prior=carry||sundayAdvance&&day===from;
         const key=e.id+'|'+day;
         if(result.has(key)||(!prior&&periods.some(p=>p.status==='PAID'&&p.employee_id===e.id&&p.period_start<=day&&p.period_end>=day)))continue;
         const override=overrides.find(o=>o.employee_id===e.id&&o.work_date===day);
@@ -70,17 +72,17 @@
         if(marks.some(t=>!t.clock_out_at&&ms(t.auto_close_deadline_at||slot?.out)>now.getTime()))continue;
         if(day===today&&!marks.length&&(!slot||ms(slot.out)>now.getTime()))continue;
         let p=proposal(day,s,marks);
-        if(prior){
+        if(prior&&!carry){
           if(!s||marks.length===1&&isPriorReal(marks[0]))continue;
           if(!p)p=slot&&marks.length<=1?{kind:marks.length?'correct':'add',label:'Falta salida real',in:!marks[0]?.auto_closed&&marks[0]?.clock_in_at||slot.in,out:slot.out}:{kind:'manual',label:'Revisar fichaje',in:null,out:null};
         }
-        const off=!prior&&!p&&w.pay_schedule==='SATURDAY'&&w.pay_date>='2026-12-12'&&plan?.active===false&&
+        const off=(!prior||carry)&&!p&&w.pay_schedule==='SATURDAY'&&w.pay_date>='2026-12-12'&&plan?.active===false&&
           !['EXTRA_DAY','REPLACEMENT'].includes(override?.status)&&marks.length===1&&
           isPriorReal(marks[0])&&marks[0].review_status!=='REJECTED'&&ms(marks[0].clock_out_at)>ms(marks[0].clock_in_at);
         if(off)p={kind:'manual',label:'Fichó en franco',in:null,out:null};
         if(!p)continue;
         const t=marks.length===1?marks[0]:null;
-        result.set(key,{key,day,e,t,p,canAbsent:!!s||!!(t?.scheduled_start_at&&t?.scheduled_end_at),pay:w.pay_date||'',schedule:s,overrideStatus:override?.status||null,prior,off,payrollId:w.id});
+        result.set(key,{key,day,e,t,p,canAbsent:!!s||!!(t?.scheduled_start_at&&t?.scheduled_end_at),pay:w.pay_date||'',schedule:s,overrideStatus:override?.status||null,prior,carry,off,payrollId:w.id});
       }
     }
     return [...result.values()].sort((a,b)=>a.pay.localeCompare(b.pay)||a.e.name.localeCompare(b.e.name,'es')||a.day.localeCompare(b.day));
@@ -144,12 +146,12 @@
   }
   async function verify(row,mode){
     const [ps, ms,over,ss]=await Promise.all([
-      read(sb.from('audit_weekly_payrolls').select('id,status,period_start,period_end,calculation_version').eq('employee_id',row.e.id).lte('period_start',row.prior?nextDay(row.day):row.day).gte('period_end',row.day)),
+      read(sb.from('audit_weekly_payrolls').select('id,status,period_start,period_end,calculation_version').eq('employee_id',row.e.id) .lte('period_start',row.carry?nextDay(row.day,2):row.prior?nextDay(row.day):row.day).gte('period_end',row.day)),
       read(sb.from('audit_time_entries').select('id,clock_in_at,clock_out_at,updated_at,review_status,close_source,auto_closed,anomaly_code,scheduled_start_at,scheduled_end_at,is_test').eq('employee_id',row.e.id).eq('work_date',row.day)),
       read(sb.from('audit_attendance_overrides').select('status').eq('employee_id',row.e.id).eq('work_date',row.day)),
       read(sb.from('audit_employee_schedules').select('active,work_start,work_end').eq('employee_id',row.e.id).eq('iso_weekday',new Date(row.day+'T12:00Z').getUTCDay()||7))
     ]);
-    const validPayroll=row.prior?ps.some(p=>p.id===row.payrollId&&advancesSunday(p)&&p.status!=='PAID'&&nextDay(p.period_start,-1)===row.day):
+    const validPayroll=row.prior?ps.some(p=>p.id===row.payrollId&&p.status!=='PAID'&&(row.carry?priorCarry(p,row.day):advancesSunday(p)&&nextDay(p.period_start,-1)===row.day)):
       ps.some(p=>p.status!=='PAID')&&!ps.some(p=>p.status==='PAID');
     if(!validPayroll)throw Error('Cambió el estado de la liquidación.');
     const current=ms.filter(usable);
@@ -160,7 +162,7 @@
     if(mode==='extra_day'){if(!row.off||ss.length!==1||ss[0].active!==false||!isPriorReal(current[0]))throw Error('Cambió el turno. Volvé a revisar.');return;}
     const s=ss.length===1?ss[0]:null;
     let p=proposal(row.day,s,current);
-    if(row.prior&&!p&&!isPriorReal(current[0])){
+    if(row.prior&&!row.carry&&!p&&!isPriorReal(current[0])){
       const slot=shiftTimes(row.day,s,current[0]);if(slot)p={in:!current[0]?.auto_closed&&current[0]?.clock_in_at||slot.in,out:slot.out};
     }
     if(!p||!eq(p.in,row.p.in)||!eq(p.out,row.p.out))throw Error('Cambió el turno previsto.');
@@ -254,7 +256,7 @@
   function editDay(id,day){
     const w=payrolls().find(x=>x.id===id), e=(typeof emps==='undefined'?[]:emps).find(x=>x.id===w?.employee_id);
     if(!w||!e||w.status==='PAID'||w.source_mode==='LEGACY_CONFIRM'||day>localDay())return;
-    const prior=advancesSunday(w)&&nextDay(w.period_start,-1)===day;
+    const carry=priorCarry(w,day),prior=carry||advancesSunday(w)&&nextDay(w.period_start,-1)===day;
     if(!prior&&(day<w.period_start||day>w.period_end||payrolls().some(x=>x.status==='PAID'&&x.employee_id===e.id&&x.period_start<=day&&x.period_end>=day)))return;
     const marks=(typeof timeEntries==='undefined'?[]:timeEntries).filter(t=>t.employee_id===e.id&&t.work_date===day&&usable(t));
     if(marks.length>1){if(dialog?.open)dialog.close();if(typeof showAttendanceWeekForDay==='function')showAttendanceWeekForDay(e.id,day);else timeReviewScreen(e.id);return;}
@@ -262,7 +264,7 @@
     const o=(typeof attendanceOverrides==='undefined'?[]:attendanceOverrides).find(a=>a.employee_id===e.id&&a.work_date===day);
     const t=marks[0]||null, slot=shiftTimes(day,shift,t);
     if(!dialog?.open)open(id);else filterPayroll=id;
-    const row={key:e.id+'|'+day,day,e,t,p:proposal(day,shift,marks)||{kind:'manual',label:'Editar horario',in:slot?.in,out:slot?.out},canAbsent:!!slot,pay:w.pay_date,schedule:shift,overrideStatus:o?.status||null,prior,payrollId:id,manualEntry:true};
+    const row={key:e.id+'|'+day,day,e,t,p:proposal(day,shift,marks)||{kind:'manual',label:'Editar horario',in:slot?.in,out:slot?.out},canAbsent:!!slot,pay:w.pay_date,schedule:shift,overrideStatus:o?.status||null,prior,carry,payrollId:id,manualEntry:true};
     if(o?.status==='ABSENT'){ask([row],'quitar_ausencia');return;}
     edit(row);
   }
