@@ -1,0 +1,25 @@
+{
+  "id": "/index.html",
+  "name": "Spanish Auditoría",
+  "short_name": "Auditoría",
+  "lang": "es-AR",
+  "start_url": "/index.html",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0f1e28",
+  "theme_color": "#172a60",
+  "icons": [
+    {
+      "src": "/spanish-registro-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/spanish-registro-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
