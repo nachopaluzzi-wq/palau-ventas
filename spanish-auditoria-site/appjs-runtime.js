@@ -4448,6 +4448,7 @@ function employeeProfile(eid){
 
  M('<div class="profile-head"><div><h3>'+esc(e.name)+'</h3><div class="small muted">'+payRuleLabel(e.pay_schedule)+'</div></div><span class="pill">'+(pin?'PIN fichaje OK':'PIN pendiente')+'</span></div>'+
  '<div class="profile-grid"><div><span class="small muted">Ingreso</span><b>'+fmt(e.hire_date)+'</b><div class="small muted">Bloqueado</div></div><div><span class="small muted">Horas habituales</span><b>'+Number(e.weekly_regular_hours||0).toLocaleString('es-AR')+' h</b></div><div><span class="small muted">Precio hora</span><b>'+money(e.hourly_rate)+'</b></div><div><span class="small muted">Próximo estimado</span><b>'+money(w?w.net_total:Number(e.weekly_regular_hours||0)*Number(e.hourly_rate||0))+'</b></div></div>'+
+ '<button type="button" class="primary" style="width:100%;min-height:44px;margin:6px 0" data-id="'+esc(eid)+'" onclick="window.saEmployeePayHistory.open(this.dataset.id)">Cobros semanales</button>'+
  staffPayBreakdown(w,e)+
  '<div class="profile-section"><b>Horario habitual por día</b><div style="margin:8px 0">'+staffDailySchedule(eid)+'</div></div>'+
  (w&&w.status==='OPEN'?'<button type="button" class="primary" style="width:100%;min-height:52px;margin:8px 0" data-id="'+esc(eid)+'" onclick="staffAddOvertime(this.dataset.id)">+ Extras de esta semana</button>':'')+
@@ -4658,17 +4659,18 @@ async function quickHourlyRateSave(eid){
 
 function payrollExtraNeedsReview(w){
  return !!w&&['OPEN','DUE'].includes(w.status)&&w.source_mode==='AUTO'&&w.pay_schedule==='SATURDAY'&&
-  w.pay_date>='2026-12-12'&&w.overtime_source!=='MANUAL'&&Number(w.extra_minutes)>0;
+  w.pay_date>='2026-12-12'&&w.overtime_source!=='MANUAL'&&(Number(w.extra_minutes)>0||Number(w.unplanned_extra_days)>0);
 }
 async function decidePayrollSuggestedExtras(id, include){
  const w=weeklyPayrolls.find(x=>x.id===id);
  if(!payrollExtraNeedsReview(w))return A('Actualizá la liquidación y volvé a revisar.');
- const source=Number(w.extra_minutes);
+ const source=Number(w.extra_minutes)||0,off=Number(w.unplanned_extra_days)||0;
+ if(include&&source<=0)return A('No hay horas sugeridas para aplicar.');
  const reason=include?'Extras de fichaje revisadas y confirmadas por Administración.':'Administración confirmó liquidar sin horas extra.';
  busyBtn('payExtraNone',true);busyBtn('payExtraAccept',true);
  try{
-  const last=await sb.from('audit_weekly_payrolls').select('id,status,source_mode,pay_schedule,pay_date,overtime_source,extra_minutes,base_amount').eq('id',id).single();
-  if(last.error||!payrollExtraNeedsReview(last.data)||Number(last.data.extra_minutes)!==source||Number(last.data.base_amount)!==Number(w.base_amount))
+  const last=await sb.from('audit_weekly_payrolls').select('id,status,source_mode,pay_schedule,pay_date,overtime_source,extra_minutes,unplanned_extra_days,base_amount').eq('id',id).single();
+  if(last.error||!payrollExtraNeedsReview(last.data)||Number(last.data.extra_minutes)!==source||Number(last.data.unplanned_extra_days)!==off||Number(last.data.base_amount)!==Number(w.base_amount))
    return A('La liquidación cambió. Actualizala antes de confirmar.');
   const r=await sb.rpc('audit_set_weekly_manual_overtime',{p_payroll_id:id,p_hours:include?source/60:0,p_reason:reason});
   if(r.error)return A(r.error.message);
@@ -4739,15 +4741,17 @@ function payrollDetail(id){
    '<input type="text" inputmode="decimal" class="wpAdvanceAmount" data-advance-id="'+esc(a.id)+'" value="'+esc(decimalInputValue(planned))+'" style="width:100%;min-height:45px" oninput="weeklyPayCalc()" aria-label="Descuento del adelanto '+esc(fmt(a.advance_date))+'"></div>'
   }).join('')+'</div>':'';
  const extraDecision=payrollExtraNeedsReview(w)?
-  '<div class="calc" style="margin:8px 0;padding:10px"><b>'+minsText(w.extra_minutes)+' sugeridas · no incluidas</b>'+
+  '<div class="calc" style="margin:8px 0;padding:10px">'+
+  (Number(w.extra_minutes)>0?'<b>'+minsText(w.extra_minutes)+' sugeridas · no incluidas</b>':'')+
+  (Number(w.unplanned_extra_days)>0?'<div><b>Fichaje en franco · revisar</b></div>':'')+
   '<div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:7px"><button type="button" id="payExtraNone" data-id="'+esc(w.id)+'" style="flex:1 1 auto;min-height:44px" onclick="decidePayrollSuggestedExtras(this.dataset.id,false)">Sin extras</button>'+
-  '<button type="button" id="payExtraAccept" data-id="'+esc(w.id)+'" style="flex:1 1 auto;min-height:44px" onclick="decidePayrollSuggestedExtras(this.dataset.id,true)">Confirmar extras</button></div></div>':'';
+  (Number(w.extra_minutes)>0?'<button type="button" id="payExtraAccept" data-id="'+esc(w.id)+'" style="flex:1 1 auto;min-height:44px" onclick="decidePayrollSuggestedExtras(this.dataset.id,true)">'+(Number(w.unplanned_extra_days)>0?'Solo sugeridas':'Confirmar extras')+'</button>':'')+'</div></div>':'';
  const canEditExtras=!history&&['OPEN','DUE'].includes(w.status);
  const extrasEdit=canEditExtras?
   '<div style="border:1px solid #dbe3ec;border-radius:12px;padding:12px;margin:12px 0;background:#f8fafc">'+
   '<b style="font-size:15px">Horas extra antes de liquidar</b>'+
-  '<div class="small muted" style="margin-top:5px">Horas registradas: '+minsText(w.overtime_minutes)+' · Valor de cada hora extra: '+money(hourlyRate)+'</div>'+
-  '<label for="wpExtraHours" style="display:block;margin-top:10px">Total de horas extra de esta semana (editable)</label>'+
+  '<div class="small muted" style="margin-top:5px">Extras en el importe: '+minsText(w.overtime_minutes)+' · Valor de cada hora extra: '+money(hourlyRate)+'</div>'+
+  '<label for="wpExtraHours" style="display:block;margin-top:10px">Horas extra que confirmás</label>'+
   '<input id="wpExtraHours" data-id="'+esc(w.id)+'" type="text" inputmode="decimal" autocomplete="off" value="'+esc(decimalInputValue(Number(w.overtime_minutes||0)/60))+'" placeholder="Ej. 2,5" style="width:100%;min-height:48px;font-size:17px" oninput="weeklyPayCalc()">'+
   '<div id="wpExtraPreview" class="small" style="margin:8px 0"></div>'+
   '<button id="wpExtraSave" type="button" style="width:100%;min-height:46px;font-weight:700" data-id="'+esc(w.id)+'" onclick="savePayrollOvertimeBeforePay(this.dataset.id)">Guardar horas extra</button>'+
@@ -4770,7 +4774,7 @@ function payrollDetail(id){
  }
  const attendance=entries.length?entries.map(t=>'<div class="history-line"><span>'+fmt(t.work_date)+' · '+localTime(t.clock_in_at)+' → '+localTime(t.clock_out_at)+
    (t.anomaly_code==='ASSUMED_SHIFT'?' · estimado':t.is_test?' · prueba':'')+
-   '</span><b>'+minsText(t.approved_overtime_minutes)+' extras</b></div>').join(''):'<div class="small muted">Sin fichajes en este período.</div>';
+   '</span><b>'+minsText(t.approved_overtime_minutes)+' poscierre</b></div>').join(''):'<div class="small muted">Sin fichajes en este período.</div>';
  const breakdown='<details style="margin-top:18px;border-top:1px solid #d8e1ec;padding-top:10px">'+
   '<summary style="cursor:pointer;min-height:38px;font-weight:650">Ver desglose, observaciones y fichajes</summary>'+
   '<div class="profile-grid" style="margin-top:10px">'+
@@ -4791,7 +4795,7 @@ function payrollDetail(id){
   '<div class="small muted" style="margin:3px 0 8px">Base '+money(w.base_amount)+' + extras '+money(w.overtime_amount)+
   (Number(w.other_discounts||0)>0?' − '+((w.notes&&/Pago parcial ya entregado/i.test(w.notes))?'pago parcial entregado':'otros')+' '+money(w.other_discounts):'')+'</div>'+
   ledgerDetail+extraDecision+
-  (entries.length&&w.overtime_source==='AUTO'?'<details style="margin:10px 0;border:1px solid #dbe3ec;border-radius:11px;padding:11px"><summary style="cursor:pointer;font-weight:650">Editar horas extra</summary>'+extrasEdit+'</details>':extrasEdit)+action+breakdown+'</div>');
+  (entries.length&&w.overtime_source==='AUTO'?'<details style="margin:10px 0;border:1px solid #dbe3ec;border-radius:11px;padding:11px"><summary style="cursor:pointer;font-weight:650">Cargar o corregir extras</summary>'+extrasEdit+'</details>':extrasEdit)+action+breakdown+'</div>');
  if(ready||canEditExtras)weeklyPayCalc();
 }
 

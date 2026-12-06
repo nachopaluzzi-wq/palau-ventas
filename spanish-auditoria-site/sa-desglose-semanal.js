@@ -43,6 +43,8 @@
       }
       if(marks.some(t=>!complete(t)||t.review_status==='REVIEW'&&!corrected(t)
           ||(!corrected(t)&&['MISSING_CLOCK_OUT','POSSIBLE_DOUBLE_TAP'].includes(t.anomaly_code))))return ['yellow','Defectuoso'];
+      if(shift?.active===false&&ov?.status==='EXTRA_DAY')return ['blue','Jornada extra aprobada'];
+      if(shift?.active===false&&ov?.status!=='REPLACEMENT')return ['yellow','Fichó en franco'];
       if(marks.some(corrected))return ['blue','Corregido'];
       return ['green','Correcto'];
     }
@@ -81,7 +83,7 @@
       const actual=marks.filter(t=>!auto(t));
       const safe=actual.filter(complete);
       const accepted=(tone==='green'||tone==='blue')&&!absent(ov);
-      const credited=accepted&&!r.prior?safe.filter(t=>t.review_status!=='REJECTED'&&(good(t)||corrected(t))).reduce((sum,t)=>sum+mins(t.worked_minutes??((Date.parse(t.clock_out_at)-Date.parse(t.clock_in_at))/60000)),0):0;
+      const credited=(accepted||label==='Fichó en franco')&&!r.prior?safe.filter(t=>t.review_status!=='REJECTED'&&(good(t)||corrected(t))).reduce((sum,t)=>sum+mins(t.worked_minutes??((Date.parse(t.clock_out_at)-Date.parse(t.clock_in_at))/60000)),0):0;
       const hours=credited?hrs(credited):'';
       const due=duration(shift);
       const advanceDue=!absent(ov)&&(sundayAdvance||fridayAdvance)?due:0;
@@ -117,17 +119,19 @@
     const q=summary(w,rows),rate=Number(w.hourly_rate),priced=w.hourly_rate!=null&&Number.isFinite(rate);
     const pay=mins(w.overtime_minutes??w.extra_minutes);
     return '<div class="sa-week-totals sa-week-compare">'+
-      [['Habituales',hrs(q.regular),priced?amount(q.regular/60*rate):''],['Fichadas',q.known?hrs(q.actual):'—',q.known&&priced&&!q.noPin?amount(q.actual/60*rate):''],['Diferencia',q.known&&!q.noPin?sign(q.actual-q.regular):'—','']].map(([l,v,p])=>'<div><span>'+l+'</span><strong>'+v+'</strong>'+(p?'<small>'+escape(p)+'</small>':'')+'</div>').join('')+
+      [['Habituales',hrs(q.regular),priced?amount(q.regular/60*rate):''],['Registradas',q.known&&!q.noPin?hrs(q.actual):'—',''],['Dif. de horas',q.known&&!q.noPin?sign(q.actual-q.regular):'—','']].map(([l,v,p])=>'<div><span>'+l+'</span><strong>'+v+'</strong>'+(p?'<small>'+escape(p)+'</small>':'')+'</div>').join('')+
       '</div><div class="sa-week-caption"><b class="sa-week-'+q.tone+'">'+q.label+'</b>'+
       (q.advanced?'<span>Adelantado: '+hrs(q.advanced)+'</span>':'')+
-      (pay?'<span>Extras de liquidación: '+hrs(pay)+'</span>':'')+'</div>';
+      (w.status==='PAID'?'<span>Extras en este cierre: '+hrs(pay)+'</span>':
+       (pay?'<span>Extras incluidas: '+hrs(pay)+'</span>':'')+
+       (w.overtime_source!=='MANUAL'&&Number(w.extra_minutes)>0&&pay===0?'<span>Extras sugeridas: '+hrs(w.extra_minutes)+'</span>':''))+'</div>';
   }
   function content(w){
     const rows=models(w);
     return '<section class="sa-week-content" aria-label="Desglose semanal">'+compare(w,rows)+
       (rows.length?'<div class="sa-week-days">'+rows.map(r=>'<div class="sa-week-row sa-week-'+r.tone+(r.prior?' sa-week-prior':'')+'"><time datetime="'+r.d+'">'+date(r.d)+'</time><div class="sa-week-when">'+escape(r.when)+(r.prior?'<small>Solo extra</small>':r.fridayAdvance&&r.tone!=='neutral'?'<small>Habitual adelantado</small>':r.planned&&r.when!==r.planned?'<small>Habitual '+escape(r.planned)+'</small>':'')+'</div><div class="sa-week-status"><span>'+r.label+'</span>'+(r.hours||r.paidExtra?'<b>'+escape(r.hours||(r.paidExtra+' extra'))+'</b>':'')+'</div>'+
        (r.editable?'<button class="sa-week-edit" type="button" data-sa-week-edit="'+escape(w.id)+'" data-sa-week-day="'+r.d+'" aria-label="Editar '+date(r.d)+'">Editar</button>':'')+'</div>').join('')+'</div>':'<p class="sa-week-empty">Sin detalle diario disponible para este período.</p>')+
-       '<details class="sa-week-explain"><summary>Información</summary>Fichadas incluye marcas completas y correcciones confirmadas. Su importe es a tarifa normal, no el total a pagar. No incluye horas estimadas ni adelantadas. Las liquidaciones pagadas son de solo lectura.</details></section>';
+       '<details class="sa-week-explain"><summary>Información</summary>Registradas incluye fichajes completos y correcciones. La diferencia de horas no es el total de extras. Un fichaje en franco no confirma por sí solo una jornada extra.</details></section>';
   }
   function overview(){
     const today=dates.format(new Date());
