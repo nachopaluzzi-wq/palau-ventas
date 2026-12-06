@@ -898,6 +898,11 @@ function auditClosePhysicalDiff(c){
  if(expected!=null&&reviewed!=null)return (Math.round(reviewed*100)-Math.round(expected*100))/100;
  return auditCloseMoneyField(c.cash_difference);
 }
+function auditCloseCashSign(value){
+ if(value==null)return 'neutral';
+ const cents=Math.round(value*100);
+ return cents>0?'positive':cents<0?'negative':'neutral';
+}
 function auditClosePosDetail(id){
  const c=cls.find(x=>x.id===id);if(!c)return;
  const imp=auditCloseFindPos(c);
@@ -924,21 +929,21 @@ function renderCloses(){
  const differences=rows.reduce((a,c)=>a+(auditClosePhysicalDiff(c)??0),0);
  const bad=enriched.filter(x=>x.flag);
  const recentClose=enriched[0]||null;
- const box=(name,amount,sub)=>'<div class="card" style="margin:0;min-width:0"><div class="small muted">'+name+'</div><div style="font-size:clamp(18px,3.6vw,24px);font-weight:800;margin:7px 0 3px">'+money(amount)+'</div><div class="small muted">'+sub+'</div></div>';
+ const box=(name,amount,sub,sign)=>'<div class="card" style="margin:0;min-width:0"><div class="small muted">'+name+'</div><div'+(sign?' data-sa-cash-sign="'+sign+'"':'')+' style="font-size:clamp(18px,3.6vw,24px);font-weight:800;margin:7px 0 3px">'+money(amount)+'</div><div class="small muted">'+sub+'</div></div>';
  const summary='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin:8px 0 18px">'+
   box('TOTAL GENERAL DEL PERÍODO',totalGeneral,'Incluye propinas · coincide con el cierre')+
   
   box('TOTAL A FACTURAR',invoicing,taxPending?taxPending+' cierre(s) sin importe confirmado':start.split('-').reverse().join('/')+' al '+end.split('-').reverse().join('/'))+
-  box('Diferencia de caja',differences,'Efectivo contado menos efectivo esperado')+'</div>';
+  box('Diferencia de caja',differences,'Efectivo contado menos efectivo esperado',auditCloseCashSign(differences))+'</div>';
  const warning=bad.length?'<div class="card" style="border:2px solid #b45309;background:#fffbeb;color:#78350f"><b>Diferencia con POS · '+bad.length+' día(s)</b></div>':'';
  const day=recentClose?'<div class="card" style="margin:0 0 14px"><div class="row between"><div><b>Último cierre · '+fmt(recentClose.c.operational_date)+'</b><div class="small muted">Total general '+money(recentClose.gross)+'</div><div class="small muted">Venta sin propinas '+money(recentClose.net)+' · propinas '+money(recentClose.tips)+'</div></div><div class="right"><div class="small muted">A facturar del día</div><b style="font-size:19px">'+(recentClose.taxPending?'Pendiente':money(recentClose.c.total_to_invoice))+'</b></div></div></div>':'';
  const lines=enriched.map(x=>{
-  const c=x.c,d=auditClosePhysicalDiff(c),color=d==null?'muted':d?'bad':'ok';
+  const c=x.c,d=auditClosePhysicalDiff(c);
   const reconciliation=x.posAvailable?'<button type="button" onclick="auditClosePosDetail(\''+c.id+'\')">Comparar con POS</button>':'';
   const desc='<div class="small muted">Propinas digitales: '+money(x.tips)+'</div>';
   return '<tr><td>'+fmt(c.operational_date)+'</td><td><b>'+money(x.gross)+'</b>'+desc+'</td>'+
    '<td><b>'+(x.taxPending?'Pendiente':money(c.total_to_invoice))+'</b></td>'+
-   '<td class="'+color+'">'+(d==null?'—':money(d))+'</td>'+
+   '<td data-sa-cash-sign="'+auditCloseCashSign(d)+'">'+(d==null?'—':money(d))+'</td>'+
    '<td><button onclick="reconcile(\''+c.id+'\')">Conciliar caja</button>'+reconciliation+'</td></tr>';
  });
  const hdr='<table><tr><th>Fecha</th><th>Total general</th><th>A facturar</th><th>Diferencia de efectivo</th><th></th></tr>';
