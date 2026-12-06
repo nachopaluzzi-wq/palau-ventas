@@ -97,7 +97,7 @@
         const plan=t.scheduled_end_at||(a&&b?(b<a?move(r.d,1):r.d)+'T'+b+':00-03:00':null);
         if(plan){
           const raw=Math.max(0,Math.floor((Date.parse(t.clock_out_at)-Date.parse(plan))/60000));
-          paidExtra=hrs(raw<15?0:Math.floor((raw+15)/30)*30);
+          paidExtra=hrs((r.d>='2026-12-05'?Date.parse(t.clock_out_at)-Date.parse(plan)<=900000:raw<15)?0:Math.floor((raw+15)/30)*30);
         }
       }
       if(!when)when='';
@@ -131,7 +131,7 @@
     return '<section class="sa-week-content" aria-label="Desglose semanal">'+compare(w,rows)+
       (rows.length?'<div class="sa-week-days">'+rows.map(r=>'<div class="sa-week-row sa-week-'+r.tone+(r.prior?' sa-week-prior':'')+'"><time datetime="'+r.d+'">'+date(r.d)+'</time><div class="sa-week-when">'+escape(r.when)+(r.prior?'<small>Solo extra</small>':r.fridayAdvance&&r.tone!=='neutral'?'<small>Habitual adelantado</small>':r.planned&&r.when!==r.planned?'<small>Habitual '+escape(r.planned)+'</small>':'')+'</div><div class="sa-week-status"><span>'+r.label+'</span>'+(r.hours||r.paidExtra?'<b>'+escape(r.hours||(r.paidExtra+' extra'))+'</b>':'')+'</div>'+
        (r.editable?'<button class="sa-week-edit" type="button" data-sa-week-edit="'+escape(w.id)+'" data-sa-week-day="'+r.d+'" aria-label="Editar '+date(r.d)+'">Editar</button>':'')+'</div>').join('')+'</div>':'<p class="sa-week-empty">Sin detalle diario disponible para este período.</p>')+
-       '<details class="sa-week-explain"><summary>Información</summary>Registradas incluye fichajes completos y correcciones. La diferencia de horas no es el total de extras. Un fichaje en franco no confirma por sí solo una jornada extra.</details></section>';
+       '<details class="sa-week-explain"><summary>Información</summary>Registradas incluye fichajes completos y correcciones. La diferencia de horas no es el total de extras. Un fichaje en franco no confirma por sí solo una jornada extra.'+(w.period_start>='2026-12-05'?' Entrada anticipada: mínimo 1 h antes. Salida: más de 15 min después. Se redondea por día.':'')+'</details></section>';
   }
   function overview(){
     const today=dates.format(new Date());

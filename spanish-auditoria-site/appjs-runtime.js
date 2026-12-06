@@ -4069,7 +4069,7 @@ function pendingPayrollScope(today=localISODate()){
 }
 function payrollMatchesPendingScope(w,today=localISODate()){
  const scope=pendingPayrollScope(today);
- if(!scope)return true;
+ if(!scope||(today>scope.payDate&&String(w?.pay_date||'')>scope.payDate))return true;
  const e=(emps||[]).find(e=>String(e.id)===String(w?.employee_id));
  return w?.pay_date===scope.payDate&&payrollEmployeeShift(e)===scope.shift;
 }
@@ -5158,108 +5158,120 @@ async function dedSave(){
 
 
 async function kioskApi(action,body={}){
- const endpoint=U+'/functions/v1/spanish-auditoria-fichaje';
- const r=await fetch(endpoint,{
-  method:'POST',
-  headers:{'content-type':'application/json'},
-  body:JSON.stringify({action,...body})
- });
- let x={};try{x=await r.json()}catch{}
- if(!r.ok)throw new Error(x.error||'No se pudo completar la operación.');
- return x
+ const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),15000);
+ try{
+  const r=await fetch(U+'/functions/v1/spanish-auditoria-fichaje',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,...body}),signal:abort.signal,cache:'no-store'});
+  let x={};try{x=await r.json()}catch{}
+  if(!r.ok){const e=new Error(x.error||'No se pudo completar.');e.status=r.status;throw e;}
+  return x;
+ }finally{clearTimeout(timer);}
 }
 function kioskEsc(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;')}
 function kioskFmtTime(v){
- return v?new Intl.DateTimeFormat('es-AR',{hour:'2-digit',minute:'2-digit',hour12:false,hourCycle:'h23',timeZone:'America/Argentina/Buenos_Aires'}).format(new Date(v)):'—'
+ return v&&Number.isFinite(Date.parse(v))?new Intl.DateTimeFormat('es-AR',{hour:'2-digit',minute:'2-digit',hour12:false,hourCycle:'h23',timeZone:'America/Argentina/Buenos_Aires'}).format(new Date(v)):'—';
 }
-let kioskToken='',kioskEmployee=null;
+let kioskToken='',kioskEmployee=null,kioskExpected=null,kioskVersion=0,kioskSignBusy=false,kioskWriteBusy=false;
 function kioskShow(id){
- ['kList','kPin','kPunch','kDone'].forEach(x=>{
-  let el=document.getElementById(x);if(el)el.classList.toggle('hide',x!==id)
- })
+ for(const x of ['kList','kPin','kPunch','kDone'])document.getElementById(x)?.classList.toggle('hide',x!==id);
 }
 function kioskRenderShell(){
  document.title='Spanish · Fichaje';
- document.body.innerHTML=
- '<style>'+
- ':root{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#111827;background:#f3f4f6}*{box-sizing:border-box}body{margin:0;background:#f3f4f6}.kwrap{max-width:520px;margin:auto;padding:18px 14px 38px}.kbrand{text-align:center;padding:10px 0 18px}.kbrand b{font-size:30px}.kbrand div{font-size:13px;color:#6b7280;margin-top:3px}.kcard{background:#fff;border:1px solid #e5e7eb;border-radius:18px;padding:16px;margin-bottom:12px;box-shadow:0 1px 2px rgba(0,0,0,.03)}.hide{display:none!important}.muted{color:#6b7280}.small{font-size:12px}.center{text-align:center}.kstaff{display:grid;grid-template-columns:1fr 1fr;gap:10px}.kstaff button{min-height:62px;background:#fff;border:1px solid #d1d5db;border-radius:15px;font-size:16px;font-weight:800;padding:10px}.kpin{width:100%;min-height:58px;border:1px solid #d1d5db;border-radius:13px;text-align:center;font-size:28px;letter-spacing:10px;padding:8px;margin:10px 0}.kprimary{width:100%;min-height:66px;border:0;border-radius:15px;background:#111827;color:#fff;font-size:20px;font-weight:900}.ksecondary{width:100%;min-height:48px;border:1px solid #d1d5db;border-radius:13px;background:#fff;font-weight:800;margin-top:9px}.kname{font-size:27px;font-weight:900}.kstate{margin:12px 0;padding:12px;background:#f8fafc;border-radius:13px}.kok{color:#087443}.kmsg{font-size:13px;margin-top:9px}.ksuccess{background:#effcf5;border:1px solid #a7e2c4;color:#087443}.kfooter{text-align:center;color:#9ca3af;font-size:11px;margin-top:16px}@media(max-width:380px){.kstaff{grid-template-columns:1fr}}'+
- '</style>'+
- '<div class="kwrap">'+
-  '<div class="kbrand"><b>Spanish</b><div>Fichaje de personal</div></div>'+
-  '<div id="kList" class="kcard"><h2 style="margin-top:0">'+(PERSONAL_FICHAJE_ID?'Mi fichaje':'Elegí tu nombre')+'</h2><div id="kStaff" class="kstaff"></div><div id="kListMsg" class="kmsg muted"></div></div>'+
-  '<div id="kPin" class="kcard hide"><div class="center"><div id="kPinName" class="kname"></div><label class="small muted" for="kPinInput">Ingresá tu PIN</label></div><input id="kPinInput" class="kpin" type="password" inputmode="numeric" maxlength="4" autocomplete="off"><button class="kprimary" onclick="kioskSignin()">Continuar</button><button class="ksecondary" onclick="kioskBack()">Volver</button><div id="kPinMsg" class="kmsg muted"></div></div>'+
-  '<div id="kPunch" class="kcard hide"><div class="center"><div id="kWho" class="kname"></div></div><div id="kState" class="kstate"></div><button id="kPunchBtn" class="kprimary" onclick="kioskPunch()"></button><button class="ksecondary" onclick="kioskBack()">Cancelar</button><div id="kPunchMsg" class="kmsg muted"></div></div>'+
-  '<div id="kDone" class="kcard ksuccess hide center"><div id="kDoneText" class="kname" style="font-size:22px"></div><div id="kDoneSub" class="small" style="margin-top:6px"></div></div>'+
-  '<div class="kfooter">La hora se registra automáticamente en el servidor. El empleado no puede editarla.</div>'+
- '</div>';
+ document.body.innerHTML=`
+ <style>.kwrap{max-width:494px;margin:auto;padding:13px;box-sizing:border-box}.kwrap *{box-sizing:border-box}
+ .kwrap .hide{display:none!important}.kwrap .small{font-size:13px}.kwrap .muted{color:#47606b}.kwrap button{touch-action:manipulation}
+ .kwrap .kbrand{display:flex;align-items:baseline;justify-content:space-between;gap:8px;text-align:left}.kwrap .kbrand b{font-size:29px}
+ .kwrap .kbrand div{white-space:nowrap}.kwrap .kcard{background:#fff;border:1px solid #d6e4df;border-radius:15px;padding:12px}
+ .kwrap h2{margin:2px 0 10px}.kwrap .kstaff{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+ .kwrap .kstaff button{min-height:48px;border:1px solid #d6e4df;border-radius:11px;padding:7px 9px;font-weight:720;cursor:pointer}
+ .kwrap button:focus-visible,.kwrap input:focus-visible{outline:3px solid #22765f;outline-offset:2px}.kwrap button:disabled{opacity:.65;cursor:wait}
+ .kwrap .kpin{display:block;width:100%;min-height:56px;border:1px solid #b5cfc6;border-radius:12px;margin:8px 0 10px;text-align:center;font-size:28px;letter-spacing:.27em}
+ .kwrap .kprimary,.kwrap .ksecondary{width:100%;min-height:44px;border:1px solid #c4d8d0;border-radius:11px;font-size:15px;font-weight:760}
+ .kwrap .kprimary{min-height:58px;color:#fff;border:0;background:#146754;font-size:19px}
+ .kwrap .ksecondary{background:#fff;color:#21453a;margin-top:7px}.kwrap .kstate{padding:10px 0 14px;color:#284f45}
+ .kwrap .kname{font-size:23px;line-height:1.15;overflow-wrap:anywhere;margin:0 0 7px}.kwrap .ksuccess{background:#effaf2;text-align:center;padding:20px}
+ .kwrap .kdone-time{font-size:28px;font-weight:820}.kwrap .kmsg:not(:empty){margin-top:8px;color:#8e371d;font-size:13px}
+ .kwrap .kmsg[data-progress=true]{color:#47606b}</style>
+ <main class="kwrap">
+ <header class="kbrand"><b>Spanish</b><div>Fichaje</div></header>
+ <section id="kList" class="kcard"><h2>${PERSONAL_FICHAJE_ID?'Mi fichaje':'Tocá tu nombre'}</h2><div id="kStaff" class="kstaff"></div>
+ <div id="kListMsg" class="kmsg" role="status"></div><button type="button" id="kReload" class="ksecondary hide">Reintentar</button></section>
+ <section id="kPin" class="kcard hide"><h2 id="kPinName" class="kname"></h2><form id="kPinForm" novalidate autocomplete="off">
+ <label class="small" for="kPinInput">PIN de 4 dígitos</label><input id="kPinInput" class="kpin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" placeholder="••••">
+ <button id="kSign" class="kprimary" type="submit">Continuar</button></form>
+ <button class="ksecondary" type="button" onclick="kioskBack()">Volver</button><div id="kPinMsg" class="kmsg" role="status"></div></section>
+ <section id="kPunch" class="kcard hide"><h2 id="kWho" class="kname"></h2><div id="kState" class="kstate"></div>
+ <button id="kPunchBtn" class="kprimary" type="button" onclick="kioskPunch()"></button>
+ <button id="kCancel" class="ksecondary" type="button" onclick="kioskBack()">Volver</button><div id="kPunchMsg" class="kmsg" role="status"></div></section>
+ <section id="kDone" class="kcard ksuccess hide" role="status" aria-live="polite"><h2 id="kDoneText" class="kname"></h2><div id="kDoneSub" class="kdone-time"></div></section>
+ </main>`;
+ const field=document.getElementById('kPinInput');
+ field.addEventListener('input',()=>{field.value=field.value.normalize('NFKC').replace(/[^0-9]/g,'').slice(0,4)});
+ document.getElementById('kPinForm').addEventListener('submit',e=>{e.preventDefault();kioskSignin()});
+ document.getElementById('kReload').onclick=()=>kioskLoadEmployees();
+}
+function kioskMsg(id,s,progress=false){
+ const m=document.getElementById(id);if(!m)return;
+ m.textContent=s;m.dataset.progress=String(progress);
 }
 async function kioskLoadEmployees(){
- let msg=document.getElementById('kListMsg'),box=document.getElementById('kStaff');
- if(msg)msg.textContent='Cargando…';
+ const reload=document.getElementById('kReload'),box=document.getElementById('kStaff');
+ if(reload&&!reload.classList.contains('hide'))reload.classList.add('hide');
+ kioskMsg('kListMsg','Cargando…',true);
  try{
-  if(!PERSONAL_FICHAJE_VALID)throw new Error('El enlace personal de fichaje no es válido.');
+  if(!PERSONAL_FICHAJE_VALID)throw new Error('El enlace de fichaje no es válido.');
   if(PERSONAL_FICHAJE_ID){
-   let res=await kioskApi('employee',{employee_id:PERSONAL_FICHAJE_ID});
-   box.innerHTML='';
-   if(!res.employee){
-    msg.textContent='Este empleado todavía no tiene PIN de fichaje habilitado. Pedí al administrador que lo active.';
-    kioskShow('kList');
-    return
-   }
-   msg.textContent='';
-   kioskChoose(res.employee.id,res.employee.name);
-   return
+   const res=await kioskApi('employee',{employee_id:PERSONAL_FICHAJE_ID});
+   if(!res.employee){kioskMsg('kListMsg','PIN no habilitado. Avisale a Administración.');return;}
+   kioskMsg('kListMsg','');kioskChoose(res.employee.id,res.employee.name);return;
   }
-  let x=await kioskApi('employees');
-  box.innerHTML=(x.employees||[]).map(e=>'<button data-id="'+kioskEsc(e.id)+'" data-name="'+kioskEsc(e.name)+'" onclick="kioskChoose(this.dataset.id,this.dataset.name)">'+kioskEsc(e.name)+'</button>').join('');
-  msg.textContent=(x.employees||[]).length?'':'Todavía no hay empleados con PIN de fichaje habilitado.'
- }catch(e){msg.textContent=e.message}
+  const r=await kioskApi('employees');
+  box.innerHTML=(r.employees||[]).map(e=>'<button type="button" data-id="'+kioskEsc(e.id)+'" data-name="'+kioskEsc(e.name)+'" onclick="kioskChoose(this.dataset.id,this.dataset.name)">'+kioskEsc(e.name)+'</button>').join('');
+  kioskMsg('kListMsg',(r.employees||[]).length?'':'No hay PIN habilitados.');
+ }catch(e){kioskMsg('kListMsg',e.status?e.message:'No hay conexión. Volvé a intentar.');reload?.classList.remove('hide');}
 }
 function kioskChoose(id,name){
- kioskEmployee={id,name};
+ if(kioskWriteBusy)return;
+ kioskVersion++;kioskToken='';kioskExpected=null;kioskSignBusy=false;kioskEmployee={id,name};
+ document.getElementById('kSign').disabled=false;
  document.getElementById('kPinName').textContent=name;
- document.getElementById('kPinInput').value='';
- document.getElementById('kPinMsg').textContent='';
- kioskShow('kPin');
- setTimeout(()=>document.getElementById('kPinInput')?.focus(),100)
+ const input=document.getElementById('kPinInput');input.value='';
+ kioskMsg('kPinMsg','');kioskShow('kPin');input.focus();
 }
 function kioskBack(){
- kioskToken='';kioskEmployee=null;
- let p=document.getElementById('kPinInput');if(p)p.value='';
+ if(kioskWriteBusy)return;
+ kioskVersion++;kioskToken='';kioskEmployee=null;kioskExpected=null;kioskSignBusy=false;
+ const p=document.getElementById('kPinInput');if(p)p.value='';
  kioskShow('kList');
- if(PERSONAL_FICHAJE_ID)kioskLoadEmployees()
+ if(PERSONAL_FICHAJE_ID)kioskLoadEmployees();
 }
 async function kioskSignin(){
- if(!kioskEmployee)return kioskBack();
- let pin=document.getElementById('kPinInput').value.trim(),msg=document.getElementById('kPinMsg');
- if(!/^\d{4}$/.test(pin)){msg.textContent='Ingresá los 4 dígitos.';return}
- msg.textContent='Verificando…';
+ if(kioskSignBusy||!kioskEmployee)return;
+ const field=document.getElementById('kPinInput'),pin=field.value.trim(),button=document.getElementById('kSign');
+ if(!/^\d{4}$/.test(pin)){kioskMsg('kPinMsg','Ingresá los 4 dígitos.');return;}
+ const epoch=kioskVersion,employee=kioskEmployee;
+ kioskSignBusy=true;button.disabled=true;kioskMsg('kPinMsg','Verificando…',true);
  try{
-  let x=await kioskApi('login',{employee_id:kioskEmployee.id,pin});
-  kioskToken=x.token;
-  document.getElementById('kPinInput').value='';
-  await kioskLoadStatus()
- }catch(e){msg.textContent=e.message}
-}
-async function kioskLoadStatus(){
- try{
-  let x=await kioskApi('status',{token:kioskToken});
-  document.getElementById('kWho').textContent=x.employee.name;
-  let o=x.open_entry,state=document.getElementById('kState'),btn=document.getElementById('kPunchBtn');
-  if(o){
-   let turn=o.actual_shift_code==='MORNING'?'Mañana':o.actual_shift_code==='AFTERNOON'?'Tarde':'';
-   state.innerHTML='<b class="kok">Entrada registrada '+kioskFmtTime(o.clock_in_at)+'</b><div class="small muted">'+turn+(o.scheduled_end_at?' · salida habitual '+kioskFmtTime(o.scheduled_end_at):'')+'</div>';
-   btn.textContent='FICHAR SALIDA'
-  }else{
-   state.innerHTML='<b>Sin entrada abierta</b><div class="small muted">La hora se toma automáticamente al tocar el botón.</div>';
-   btn.textContent='FICHAR ENTRADA'
-  }
-  document.getElementById('kPunchMsg').textContent='';
-  kioskShow('kPunch')
+  const x=await kioskApi('login',{employee_id:employee.id,pin});
+  if(epoch!==kioskVersion)return;
+  if(!x.token)throw new Error('No se pudo comprobar el PIN.');
+  kioskToken=x.token;field.value='';
+  await kioskLoadStatus(epoch,employee.id);
  }catch(e){
-  kioskBack();
-  document.getElementById('kListMsg').textContent=e.message
- }
+  if(epoch!==kioskVersion)return;
+  kioskToken='';field.select();kioskMsg('kPinMsg',e.status?e.message:'No pude verificar. Revisá la conexión y probá otra vez.');
+ }finally{if(epoch===kioskVersion){kioskSignBusy=false;button.disabled=false;}}
+}
+async function kioskLoadStatus(epoch=kioskVersion,employeeId=kioskEmployee?.id){
+ const x=await kioskApi('status',{token:kioskToken});
+ if(epoch!==kioskVersion)return false;
+ if(x.employee?.id!==employeeId||!Object.hasOwn(x,'open_entry'))throw new Error('No pude verificar el turno.');
+ const o=x.open_entry,last=x.recent?.find(r=>r.clock_out_at&&r.close_source==='EMPLOYEE'&&!r.auto_closed);
+ const state=document.getElementById('kState'),btn=document.getElementById('kPunchBtn');
+ kioskExpected={action:o?'CLOCK_OUT':'CLOCK_IN',id:o?.id||null};
+ document.getElementById('kWho').textContent=x.employee.name;
+ state.textContent=o?'Entrada '+kioskFmtTime(o.clock_in_at):last?'Última salida registrada: '+kioskFmtTime(last.clock_out_at):'Sin turno abierto';
+ btn.textContent=o?'Registrar salida':'Registrar entrada';
+ kioskMsg('kPunchMsg','');kioskShow('kPunch');btn.focus();return true;
 }
 function geofenceReadPosition(){
  return new Promise((resolve,reject)=>{
@@ -5311,21 +5323,35 @@ function kioskPunchPosition(){
  })
 }
 async function kioskPunch(){
- let btn=document.getElementById('kPunchBtn'),msg=document.getElementById('kPunchMsg');
- btn.disabled=true;msg.textContent='Registrando…';
+ if(kioskWriteBusy||!kioskToken||!kioskExpected||!kioskEmployee)return;
+ const btn=document.getElementById('kPunchBtn'),other=document.getElementById('kCancel'),expected=kioskExpected,employee=kioskEmployee,token=kioskToken;
+ let sent=false;
+ kioskWriteBusy=true;btn.disabled=true;other.disabled=true;kioskMsg('kPunchMsg','Registrando…',true);
  try{
-  msg.textContent='Verificando ubicación (únicamente en este fichaje)…';
   const policy=await kioskApi('policy');
+  if(policy.geofence_enabled)kioskMsg('kPunchMsg','Verificando ubicación…',true);
   const geo=policy.geofence_enabled?await kioskPunchPosition():null;
-  msg.textContent='Registrando…';
-  let x=await kioskApi('punch',{token:kioskToken,geo}),r=x.result,isIn=r.action==='CLOCK_IN';
+  kioskMsg('kPunchMsg','Registrando…',true);sent=true;
+  const x=await kioskApi('punch',{token,geo,expected_action:expected.action,expected_entry_id:expected.id}),r=x.result;
+  if(!r||!['CLOCK_IN','CLOCK_OUT'].includes(r.action))throw new Error('Respuesta incompleta.');
+  const isIn=r.action==='CLOCK_IN',when=kioskFmtTime(isIn?r.clock_in_at:r.clock_out_at);
+  if(r.action!==expected.action){
+   kioskWriteBusy=false;kioskChoose(employee.id,employee.name);
+   kioskMsg('kPinMsg',isIn?'La entrada ya figura a las '+when+'. No se registró una salida.':'La salida ya figura a las '+when+'. No se registró otra entrada.');return;
+  }
   document.getElementById('kDoneText').textContent=isIn?(r.duplicate?'Entrada ya registrada':'Entrada registrada'):(r.duplicate?'Salida ya registrada':'Salida registrada');
-  document.getElementById('kDoneSub').textContent=kioskFmtTime(isIn?r.clock_in_at:r.clock_out_at)+(r.shift_changed?' · cambio de turno detectado':'');
-  kioskShow('kDone');
-  kioskToken='';kioskEmployee=null;
-  setTimeout(()=>{kioskShow('kList');kioskLoadEmployees()},1500)
- }catch(e){msg.textContent=e.message}
- finally{btn.disabled=false}
+  document.getElementById('kDoneSub').textContent=when;
+  kioskShow('kDone');kioskToken='';kioskEmployee=null;kioskExpected=null;kioskVersion++;
+  const epoch=kioskVersion;
+  setTimeout(()=>{if(epoch===kioskVersion)kioskBack()},1900);
+ }catch(e){
+  if(sent&&(!e.status||e.status===401||e.status>=500||String(e.message).includes('Cambió el estado'))){
+   kioskWriteBusy=false;kioskChoose(employee.id,employee.name);
+   kioskMsg('kPinMsg','Verificá con tu PIN antes de volver a marcar. No se confirmó el resultado.');
+  }else{ 
+   kioskMsg('kPunchMsg',e.name==='AbortError'||e instanceof TypeError?'No hay conexión. No se envió ninguna marca.':e.message);
+  }
+ }finally{kioskWriteBusy=false;btn.disabled=false;other.disabled=false;}
 }
 async function kioskBoot(){
  kioskRenderShell();
@@ -7509,7 +7535,9 @@ if(FICHAJE_MODE){
      if(!kioskToken){box.textContent='Ingresá con tu PIN para consultar tus jornadas.';box.classList.remove('hide');return;}
      btn.disabled=true;btn.textContent='Consultando jornadas…';
      try{
+       const epoch=kioskVersion;
        const x=await kioskApi('week',{token:kioskToken});
+       if(epoch!==kioskVersion)return;
        box.replaceChildren();
        const heading=document.createElement('div');
        heading.style.cssText='font-size:16px;font-weight:800;margin-bottom:9px';
