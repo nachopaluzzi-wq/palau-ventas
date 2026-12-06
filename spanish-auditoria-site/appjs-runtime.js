@@ -17,6 +17,7 @@ function setAuditCookie(value){
 function clearAuditCookie(){if(!FICHAJE_MODE)document.cookie=AUDIT_COOKIE+'=; Path=/; Max-Age=0; Secure; SameSite=Strict'}
 // The public employee link uses the Railway HTML host so the browser renders the
 // kiosk instead of showing source code (the direct Edge GET is served as text/plain).
+const KIOSK_PC_MODE=FICHAJE_MODE&&new URLSearchParams(location.search).get('pc')==='1';
 const PERSONAL_FICHAJE_ID=FICHAJE_MODE?(new URLSearchParams(location.search).get('empleado')||''):'';
 const PERSONAL_FICHAJE_VALID=!PERSONAL_FICHAJE_ID||/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(PERSONAL_FICHAJE_ID);
 if(!FICHAJE_MODE&&new URLSearchParams(location.hash.slice(1)).has('spanish_recovery')){
@@ -5172,7 +5173,7 @@ function kioskFmtTime(v){
 }
 let kioskToken='',kioskEmployee=null,kioskExpected=null,kioskVersion=0,kioskSignBusy=false,kioskWriteBusy=false;
 function kioskShow(id){
- for(const x of ['kList','kPin','kPunch','kDone'])document.getElementById(x)?.classList.toggle('hide',x!==id);
+ for(const x of ['kList','kPin','kPunch','kDone','kPcPair'])document.getElementById(x)?.classList.toggle('hide',x!==id);
 }
 function kioskRenderShell(){
  document.title='Spanish · Fichaje';
@@ -5192,7 +5193,7 @@ function kioskRenderShell(){
  .kwrap .kdone-time{font-size:28px;font-weight:820}.kwrap .kmsg:not(:empty){margin-top:8px;color:#8e371d;font-size:13px}
  .kwrap .kmsg[data-progress=true]{color:#47606b}</style>
  <main class="kwrap">
- <header class="kbrand"><b>Spanish</b><div>Fichaje</div></header>
+ <header class="kbrand"><b>Spanish</b><div>${KIOSK_PC_MODE?'PC del bar':'Fichaje'}</div></header>
  <section id="kList" class="kcard"><h2>${PERSONAL_FICHAJE_ID?'Mi fichaje':'Tocá tu nombre'}</h2><div id="kStaff" class="kstaff"></div>
  <div id="kListMsg" class="kmsg" role="status"></div><button type="button" id="kReload" class="ksecondary hide">Reintentar</button></section>
  <section id="kPin" class="kcard hide"><h2 id="kPinName" class="kname"></h2><form id="kPinForm" novalidate autocomplete="off">
@@ -5328,11 +5329,16 @@ async function kioskPunch(){
  let sent=false;
  kioskWriteBusy=true;btn.disabled=true;other.disabled=true;kioskMsg('kPunchMsg','Registrando…',true);
  try{
-  const policy=await kioskApi('policy');
-  if(policy.geofence_enabled)kioskMsg('kPunchMsg','Verificando ubicación…',true);
-  const geo=policy.geofence_enabled?await kioskPunchPosition():null;
+  let proof=null, geo=null;
+  if(KIOSK_PC_MODE){
+   kioskMsg('kPunchMsg','Verificando la PC…',true);
+   proof=await window.saFichajePc.proof(token,expected);
+  }else{
+   const policy=await kioskApi('policy');
+   if(policy.geofence_enabled){kioskMsg('kPunchMsg','Verificando ubicación…',true);geo=await kioskPunchPosition();}
+  }
   kioskMsg('kPunchMsg','Registrando…',true);sent=true;
-  const x=await kioskApi('punch',{token,geo,expected_action:expected.action,expected_entry_id:expected.id}),r=x.result;
+  const x=await kioskApi('punch',{token,geo,expected_action:expected.action,expected_entry_id:expected.id,...(proof?{terminal:proof}:{})}),r=x.result;
   if(!r||!['CLOCK_IN','CLOCK_OUT'].includes(r.action))throw new Error('Respuesta incompleta.');
   const isIn=r.action==='CLOCK_IN',when=kioskFmtTime(isIn?r.clock_in_at:r.clock_out_at);
   if(r.action!==expected.action){
@@ -5345,7 +5351,10 @@ async function kioskPunch(){
   const epoch=kioskVersion;
   setTimeout(()=>{if(epoch===kioskVersion)kioskBack()},1900);
  }catch(e){
-  if(sent&&(!e.status||e.status===401||e.status>=500||String(e.message).includes('Cambió el estado'))){
+  if(KIOSK_PC_MODE&&e.status===403&&/no est[aá] autorizad[ao]/i.test(e.message)){
+   kioskWriteBusy=false;kioskToken='';kioskExpected=null;kioskEmployee=null;kioskVersion++;
+   await window.saFichajePc.prepare();
+  }else if(e.status===401||sent&&(!e.status||e.status>=500||/Cambió el estado|validación del puesto venció/i.test(String(e.message)))){
    kioskWriteBusy=false;kioskChoose(employee.id,employee.name);
    kioskMsg('kPinMsg','Verificá con tu PIN antes de volver a marcar. No se confirmó el resultado.');
   }else{ 
@@ -5355,6 +5364,10 @@ async function kioskPunch(){
 }
 async function kioskBoot(){
  kioskRenderShell();
+ if(KIOSK_PC_MODE){
+  if(!window.saFichajePc){kioskMsg('kListMsg','No se cargó el acceso de PC. Recargá esta página.');return;}
+  await window.saFichajePc.prepare();return;
+ }
  await kioskLoadEmployees()
 }
 
