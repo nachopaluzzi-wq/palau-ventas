@@ -3777,7 +3777,7 @@ function moveAttendanceWeek(delta,view='people',eid=''){
 }
 function showAttendanceWeekForDay(eid,day){
  const dayMs=Date.parse(String(day||'')+'T12:00:00Z');
- const startMs=Date.parse(calendarSaturdayWeek().start+'T12:00:00Z');
+ const startMs=Date.parse(calendarAttendanceWeek().start+'T12:00:00Z');
  return Number.isFinite(dayMs)&&Number.isFinite(startMs)
    ? loadAttendanceWeek(attendanceWeekOffset+Math.floor((dayMs-startMs)/(7*86400000)),'review',eid)
    : timeReviewScreen(eid);
@@ -3786,7 +3786,7 @@ async function loadAttendanceWeek(next,view,eid=''){
  if(next===attendanceWeekOffset){if(view==='review')timeReviewScreen(eid);return}
  const current=attendanceWeekOffset;
  const base=addDaysISO(localISODate(),next*7),d=new Date(base+'T12:00:00');
- const start=addDaysISO(base,-((d.getDay()-6+7)%7)),end=addDaysISO(start,7);
+ const start=addDaysISO(base,-((d.getDay()-1+7)%7)),end=addDaysISO(start,7);
  try{
   const r=await sb.from('audit_time_entries').select('*').or('anomaly_code.is.null,anomaly_code.neq.DUPLICATE_PUNCH_VOID').gte('work_date',start).lt('work_date',end).order('work_date',{ascending:false}).limit(800);
   if(r.error)throw new Error(r.error.message);
@@ -3798,8 +3798,8 @@ async function loadAttendanceWeek(next,view,eid=''){
   if(view==='review')timeReviewScreen(eid)
  }catch(e){attendanceWeekOffset=current;A('No se pudo cargar la semana: '+(e.message||e))}
 }
-function calendarSaturdayWeek(){
- let today=addDaysISO(localISODate(),attendanceWeekOffset*7),d=new Date(today+'T12:00:00'),back=(d.getDay()-6+7)%7;
+function calendarAttendanceWeek(){
+ let today=addDaysISO(localISODate(),attendanceWeekOffset*7),d=new Date(today+'T12:00:00'),back=(d.getDay()-1+7)%7;
  let start=addDaysISO(today,-back),end=addDaysISO(start,7);
  return {start,end}
 }
@@ -4950,18 +4950,47 @@ function timeEntryAuditCard(t){
    (debtOpen?'<button data-id="'+esc(t.id)+'" data-action="CHARGED" onclick="resolveTimeDebt(this.dataset.id,this.dataset.action)">Cobrar</button><button data-id="'+esc(t.id)+'" data-action="COMPENSATED" onclick="resolveTimeDebt(this.dataset.id,this.dataset.action)">Compensar</button><button data-id="'+esc(t.id)+'" data-action="WAIVED" onclick="resolveTimeDebt(this.dataset.id,this.dataset.action)">Perdonar</button>':'')+
    (paid?'<span class="small muted">Período pagado · ficha de solo consulta</span>':'<button data-id="'+esc(t.id)+'" onclick="correctTimeEntryForm(this.dataset.id)">Corregir</button>')+'</div></div>'
 }
+function attendanceWeekendDate(week,base=localISODate(),offset=attendanceWeekOffset){
+ const day=new Date(base+'T12:00:00Z').getUTCDay();
+ return addDaysISO(week.start,offset===0&&day>=1&&day<=5?-2:5);
+}
+function attendanceCompleted(t){
+ return !!(t&&!t.is_test&&!t.auto_closed&&t.clock_in_at&&Date.parse(t.clock_out_at)>Date.parse(t.clock_in_at)&&
+  ['EMPLOYEE','ADMIN'].includes(t.close_source)&&['AUTO_OK','AUTO_NO_EXTRA','APPROVED','NO_SCHEDULE'].includes(t.review_status)&&
+  !/^(ASSUMED|DUPLICATE_PUNCH_VOID|MISSING_CLOCK_OUT)/.test(String(t.anomaly_code||'')));
+}
+async function attendanceWeekendScreen(saturday,eid=''){
+ M('<h3>Extras del finde</h3><p class="small muted">'+workDateLabel(saturday)+' al '+workDateLabel(addDaysISO(saturday,1))+'</p><div id="saWeekendList" role="status">Cargando…</div><button type="button" data-emp="'+esc(eid)+'" style="width:100%;min-height:44px;margin-top:8px" onclick="timeReviewScreen(this.dataset.emp)">Volver a jornadas</button>');
+ const panel=document.getElementById('saWeekendList');
+ try{
+  const r=await sb.rpc('audit_attendance_weekend_preview',{p_saturday:saturday,p_employee_id:eid||null});
+  if(!panel?.isConnected)return;
+  if(r.error)throw Error(r.error.message);
+  const people=new Map();
+  for(const x of r.data||[]){
+   const key=String(x.employee_id), item=people.get(key)||{name:x.name,rows:[],mins:0,review:false};
+   item.rows.push(x);item.mins+=Number(x.extra_minutes)||0;item.review ||= !!x.review;people.set(key,item);
+  }
+  const relevant=[...people.values()].filter(x=>x.mins>0||x.review);
+  panel.innerHTML=relevant.length?relevant.map(x=>'<div class="calc" style="margin:5px 0;padding:10px"><div style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px"><b>'+esc(x.name)+'</b><b>'+ (x.mins?minsText(x.mins):'Revisar')+'</b></div><div class="small muted" style="margin-top:4px">'+
+    x.rows.filter(y=>y.extra_minutes>0||y.review).map(y=>workDateLabel(y.work_date).slice(0,9)+' '+(y.review?esc(y.review):minsText(y.extra_minutes))).join(' · ')+'</div></div>').join('')+'<p class="small muted">Extras sugeridas. No modifica pagos.</p>':'<p class="muted">No hay extras registradas para revisar.</p>';
+ }catch(e){if(panel?.isConnected)panel.textContent='No se pudo consultar. Volvé a abrir Extras del finde.';}
+}
 function timeReviewScreen(eid=''){
- let week=calendarSaturdayWeek();
+ let week=calendarAttendanceWeek(),weekend=attendanceWeekendDate(week),sat=addDaysISO(week.start,5),today=localISODate();
  let people=emps.filter(e=>e.active&&(!eid||e.id===eid)).slice().sort((a,b)=>Number(a.sort_order??9999)-Number(b.sort_order??9999)||String(a.name).localeCompare(String(b.name),'es'));
  let groups=people.map(e=>{
   let rows=employeeWeekEntries(e.id,week.start,week.end),sum=employeeWeekSummary(e.id,week.start,week.end);
-  let punctual=rows.length?(sum.late>0?'<span class="pill bad">Demora '+minsText(sum.late)+'</span>':'<span class="pill ok">A tiempo</span>'):'<span class="pill muted">Sin fichajes</span>';
-  let extra=sum.payableExtra>0?'<span class="pill bad">Extras '+minsText(sum.payableExtra)+'</span>':sum.review>0?'<span class="pill bad">Extras a revisar</span>':'<span class="pill ok">Sin extras</span>';
-  return '<details class="employee-week-card" '+(eid?'open':'')+'><summary><div class="employee-week-main"><div><b>'+esc(e.name)+'</b><div class="small muted">'+rows.length+' fichaje(s)</div></div><div class="employee-week-badges">'+punctual+extra+'</div><span class="employee-week-chevron">⌄</span></div></summary><div class="employee-week-body">'+
-   (rows.length?rows.map(timeEntryAuditCard).join(''):'<div class="empty">Sin fichajes esta semana.</div>')+
+  const weekdays=rows.filter(t=>t.work_date<sat),weekendMarks=rows.filter(t=>t.work_date>=sat);
+  const jornadas=new Set(weekdays.filter(attendanceCompleted).map(t=>t.work_date)).size;
+  const open=weekdays.some(t=>!!t.clock_in_at&&!t.clock_out_at&&t.review_status!=='REJECTED');
+  const flag=sum.review>0?'<span class="pill bad">Revisar</span>':open?'<span class="pill muted">En curso</span>':'';
+  return '<details class="employee-week-card" '+(eid?'open':'')+'><summary><div class="employee-week-main"><div><b>'+esc(e.name)+'</b><div class="small muted">'+jornadas+' '+(jornadas===1?'jornada':'jornadas')+'</div></div><div class="employee-week-badges">'+flag+'</div><span class="employee-week-chevron">⌄</span></div></summary><div class="employee-week-body">'+
+   (weekdays.length?weekdays.map(timeEntryAuditCard).join(''):'<div class="empty">Sin jornadas registradas de lunes a viernes.</div>')+
+   (weekendMarks.length?'<details style="margin-top:7px;padding:6px"><summary style="cursor:pointer">Fichajes del finde · solo detalle</summary>'+weekendMarks.map(timeEntryAuditCard).join('')+'</details>':'')+
   '</div></details>'
  }).join('');
- M('<div class="row between"><div><h3>Fichajes · semana</h3><div class="small muted">'+workDateLabel(week.start)+' → '+workDateLabel(addDaysISO(week.end,-1))+' · horario 24 h</div></div><button onclick="openPunchApp()">Abrir fichaje</button></div><div class="row" style="gap:6px;flex-wrap:wrap;margin:8px 0 12px"><button data-emp="'+esc(eid)+'" onclick="moveAttendanceWeek(-1,\'review\',this.dataset.emp)">← Anterior</button><button data-emp="'+esc(eid)+'" onclick="moveAttendanceWeek(0,\'review\',this.dataset.emp)">Actual</button><button data-emp="'+esc(eid)+'" onclick="moveAttendanceWeek(1,\'review\',this.dataset.emp)">Siguiente →</button></div>'+
+ M('<div class="row between"><div><h3>Jornadas</h3><div class="small muted">'+workDateLabel(week.start)+' al '+workDateLabel(addDaysISO(week.start,4))+'</div></div>'+(weekend<=today?'<button type="button" data-day="'+weekend+'" data-emp="'+esc(eid)+'" onclick="attendanceWeekendScreen(this.dataset.day,this.dataset.emp)">Extras del finde</button>':'')+'</div><div class="row" style="gap:6px;flex-wrap:wrap;margin:8px 0 12px"><button data-emp="'+esc(eid)+'" onclick="moveAttendanceWeek(-1,\'review\',this.dataset.emp)">← Anterior</button><button data-emp="'+esc(eid)+'" onclick="moveAttendanceWeek(0,\'review\',this.dataset.emp)">Actual</button><button data-emp="'+esc(eid)+'" onclick="moveAttendanceWeek(1,\'review\',this.dataset.emp)">Siguiente →</button></div>'+
  (groups||'<div class="empty">Sin empleados activos.</div>'))
 }
 async function resolveTimeDebt(id,action){
