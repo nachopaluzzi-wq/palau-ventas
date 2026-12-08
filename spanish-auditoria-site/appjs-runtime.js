@@ -3467,20 +3467,31 @@ async function loadBilling(){
  if(typeof ivaCustomerRender==='function')ivaCustomerRender();
  if(typeof renderCloses==='function')renderCloses();
 }
+function billingCurrentMonth(now=new Date()){
+ return new Intl.DateTimeFormat('sv-SE',{year:'numeric',month:'2-digit',timeZone:'America/Argentina/Buenos_Aires'}).format(now);
+}
+function billingMonthLabel(month){
+ const x=new Date(month+'-15T12:00:00Z');
+ const label=new Intl.DateTimeFormat('es-AR',{month:'long',year:'numeric',timeZone:'America/Argentina/Buenos_Aires'}).format(x);
+ return label.charAt(0).toUpperCase()+label.slice(1);
+}
 function renderBilling(){
- const months=[...new Set(ivaEntries.filter(ivaActive).map(ivaMonth))].sort().reverse();
- const cur=(window.__spanishBillingMonth||months[0]||localISODate().slice(0,7)),cm=ivaEntries.filter(x=>ivaActive(x)&&ivaMonth(x)===cur);
+ const cur=billingCurrentMonth(),cm=ivaEntries.filter(x=>ivaActive(x)&&ivaMonth(x)===cur);
+ const history=[...new Set(ivaEntries.map(ivaMonth).filter(m=>/^\d{4}-\d{2}$/.test(m)&&m<cur))].sort().reverse();
  const sum=(a,key)=>a.reduce((n,x)=>n+Number(x[key]||0),0);
- const k=[['Mes',cur],['Facturas registradas',String(cm.length)],['Facturado externamente',money(sum(cm,'total_amount'))]];
+ const k=[['Mes',billingMonthLabel(cur)],['Facturas registradas',String(cm.length)],['Facturado externamente',money(sum(cm,'total_amount'))]];
  const kp=document.getElementById('billKpis'),mb=document.getElementById('billMonths');
  const monthInput=document.getElementById('billMonthPick');if(monthInput)monthInput.value=cur;
  if(kp)kp.innerHTML=k.map(x=>'<div class="card kpi"><span class="muted small">'+x[0]+'</span><b>'+esc(x[1])+'</b></div>').join('');
- if(mb)mb.innerHTML='<p class="small muted">Comprobantes individuales. Cada factura se conserva por separado. El descuento en Caja corresponde al TOTAL facturado; la deuda se calcula únicamente sobre el IVA discriminado.</p>'+
-  (months.length?'<table><tr><th>Mes</th><th>Comprobantes</th><th>Facturado externo</th><th>Deuda IVA</th><th></th></tr>'+
-  months.map(m=>{let z=ivaEntries.filter(x=>ivaActive(x)&&ivaMonth(x)===m);return '<tr><td>'+esc(m)+'</td><td>'+z.length+'</td><td>'+money(sum(z,'total_amount'))+'</td><td>'+money(sum(z,'iva_due'))+'</td><td><button onclick="billingMonth(\''+m+'\')">Detalle</button></td></tr>'}).join('')+'</table>':
-  '<div class="empty">No hay facturas individuales en el período.</div>')+
-  '<div class="small muted" style="margin-top:10px">Los resúmenes mensuales anteriores se conservan únicamente como histórico, sin volver a descontarlos ni generar deuda.</div>'+
-  (billingLegacy.length?'<button type="button" onclick="billingLegacyForm()">Ver histórico anterior ('+billingLegacy.length+')</button>':'');
+ if(mb){
+  const historyOpen=!!mb.querySelector('[data-iva-history][open]');
+  mb.innerHTML='<p class="small muted">Comprobantes individuales. Cada factura se conserva por separado. El descuento en Caja corresponde al TOTAL facturado; la deuda se calcula únicamente sobre el IVA discriminado.</p>'+
+   (cm.length?'<div class="row between"><span>IVA a cobrar: <b>'+money(sum(cm,'iva_due'))+'</b></span><button type="button" onclick="billingMonth(\''+cur+'\')">Ver comprobantes del mes</button></div>':
+    '<div class="empty">Todavía no hay facturas activas en '+esc(billingMonthLabel(cur))+'.</div>')+
+   (history.length||billingLegacy.length?'<details data-iva-history'+(historyOpen?' open':'')+'><summary>Historial de meses</summary>'+
+    history.map(m=>'<div class="row between" style="padding:6px 0"><span>'+esc(billingMonthLabel(m))+'</span><button type="button" onclick="billingMonth(\''+m+'\')" aria-label="Ver IVA de '+esc(billingMonthLabel(m))+'">Detalle</button></div>').join('')+
+    (billingLegacy.length?'<button type="button" onclick="billingLegacyForm()">Ver histórico anterior ('+billingLegacy.length+')</button>':'')+'</details>':'');
+ }
 }
 function billingLegacyForm(){
  M('<h3>Histórico IVA anterior — no conciliado</h3><p class="small muted">Registros del módulo reemplazado. No se computan como nuevas facturas ni como nueva deuda para evitar duplicaciones.</p><div class="table"><table><tr><th>Mes</th><th>Cliente</th><th>Importe anterior</th><th>Deuda anterior</th></tr>'+
@@ -7626,10 +7637,7 @@ if(!FICHAJE_MODE){const leoniScript=document.createElement('script');leoniScript
    Customer statements are independent. Percentage is never displayed in PDFs. */
 let ivaReportLast=null,ivaReportRefreshSerial=0;
 function ivaReportMonth(){
- const input=document.getElementById('billMonthPick');
- const month=window.__spanishBillingMonth||input?.value||localISODate().slice(0,7);
- if(!/^\d{4}-\d{2}$/.test(month))throw Error('Período inválido.');
- return month;
+ return billingCurrentMonth();
 }
 function ivaReportNextMonth(month){
  const year=Number(month.slice(0,4)),m=Number(month.slice(5));
