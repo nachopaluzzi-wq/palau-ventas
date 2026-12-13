@@ -5036,6 +5036,8 @@ async function rejectTimeEntry(id){
 }
 function correctTimeEntryForm(id){
  let t=timeEntries.find(x=>x.id===id),e=employeeById(t?.employee_id);if(!t)return;
+ const single=(timeEntries||[]).filter(x=>x.employee_id===t.employee_id&&x.work_date===t.work_date&&!x.is_test&&x.anomaly_code!=='DUPLICATE_PUNCH_VOID').length===1;
+ if(single&&window.saEditAttendanceEmployeeDay?.(t.employee_id,t.work_date))return;
  if(attendanceEntryIsPaid(t))return A('Ese fichaje pertenece a un período pagado y es de solo consulta.');
  M('<h3>Corregir fichaje · '+esc(e?.name||'')+'</h3><p class="small muted">Queda auditado.</p><label>Entrada</label><input id="tcIn" type="datetime-local" value="'+esc(localDateTimeInput(t.clock_in_at))+'"><label>Salida</label><input id="tcOut" type="datetime-local" value="'+esc(localDateTimeInput(t.clock_out_at))+'"><label>Motivo</label><input id="tcReason"><button id="tcSave" class="primary" style="width:100%;margin-top:12px" data-id="'+esc(id)+'" onclick="saveTimeCorrection(this.dataset.id)">Guardar</button>')
 }
@@ -5044,6 +5046,7 @@ async function saveTimeCorrection(id){
  if(!await attendanceMayEdit(t))return;
  if(!tcIn.value||!tcOut.value||!tcReason.value.trim())return A('Entrada, salida y motivo son obligatorios.');
  let toIso=x=>new Date(x+':00-03:00').toISOString();
+ if(Date.parse(toIso(tcIn.value))>Date.now()||Date.parse(toIso(tcOut.value))>Date.now())return A('No se guardan fichajes futuros.');
  busyBtn('tcSave',true);
  try{let r=await sb.rpc('audit_review_time_entry',{p_entry_id:id,p_action:'CORRECT',p_approved_minutes:null,p_reason:tcReason.value.trim(),p_clock_in_at:toIso(tcIn.value),p_clock_out_at:toIso(tcOut.value)});if(r.error)return A(r.error.message);X();await loadPeople();showAttendanceWeekForDay(t.employee_id,t.work_date)}
  finally{busyBtn('tcSave',false)}
@@ -5251,13 +5254,33 @@ function kioskRenderShell(){
  <button class="ksecondary" type="button" onclick="kioskBack()">Volver</button><div id="kPinMsg" class="kmsg" role="status"></div></section>
  <section id="kPunch" class="kcard hide"><h2 id="kWho" class="kname"></h2><div id="kState" class="kstate"></div>
  <button id="kPunchBtn" class="kprimary" type="button" onclick="kioskPunch()"></button>
+ ${KIOSK_PC_MODE?'':'<details id="kOwn" style="margin-top:10px"><summary>Mis fichajes y extras</summary><div id="kOwnBody" aria-live="polite"></div></details>'}
  <button id="kCancel" class="ksecondary" type="button" onclick="kioskBack()">Volver</button><div id="kPunchMsg" class="kmsg" role="status"></div></section>
  <section id="kDone" class="kcard ksuccess hide" role="status" aria-live="polite"><h2 id="kDoneText" class="kname"></h2><div id="kDoneSub" class="kdone-time"></div></section>
  </main>`;
  const field=document.getElementById('kPinInput');
  field.addEventListener('input',()=>{field.value=field.value.normalize('NFKC').replace(/[^0-9]/g,'').slice(0,4)});
  document.getElementById('kPinForm').addEventListener('submit',e=>{e.preventDefault();kioskSignin()});
+ const own=document.getElementById('kOwn');
+ if(own)own.addEventListener('toggle',()=>{if(own.open)kioskOwnAttendance();});
  document.getElementById('kReload').onclick=()=>kioskLoadEmployees();
+}
+async function kioskOwnAttendance(){
+ const holder=document.getElementById('kOwnBody'),details=document.getElementById('kOwn');
+ if(!holder||!details||!kioskToken||KIOSK_PC_MODE)return;
+ const epoch=kioskVersion,token=kioskToken;
+ holder.textContent='Cargando…';
+ try{
+  const x=await kioskApi('my_attendance',{token});
+  if(epoch!==kioskVersion||token!==kioskToken||!details.open)return;
+  const safeNumber=n=>Math.max(0,Number(n)||0);
+  const day=d=>/^\d{4}-\d{2}-\d{2}$/.test(d)?d.slice(8,10)+'/'+d.slice(5,7):'—';
+  holder.innerHTML='<p class="small">Habituales: <b>'+safeNumber(x.habitual_hours)+' h</b><br>Extras registradas: <b>'+safeNumber(x.recorded_minutes)+' min</b><br>Confirmadas en liquidación: <b>'+safeNumber(x.confirmed_minutes)+' min</b></p>'+
+   (x.days||[]).map(d=>'<div class="small" style="padding:4px 0;overflow-wrap:anywhere"><b>'+day(d.date)+'</b> · '+safeNumber(d.minutes)+' min'+(d.next_period?' · próximo cierre':d.carry?' · del cierre anterior':'')+' · '+kioskEsc(d.status)+'</div>').join('');
+ }catch(e){if(epoch===kioskVersion&&token===kioskToken)holder.textContent=e.status?e.message:'No pude cargar tus fichajes.';}
+}
+function kioskClearOwn(){
+ const d=document.getElementById('kOwn'),b=document.getElementById('kOwnBody');if(d)d.open=false;if(b)b.textContent='';
 }
 function kioskMsg(id,s,progress=false){
  const m=document.getElementById(id);if(!m)return;
@@ -5281,6 +5304,7 @@ async function kioskLoadEmployees(){
 }
 function kioskChoose(id,name){
  if(kioskWriteBusy)return;
+ kioskClearOwn();
  kioskVersion++;kioskToken='';kioskExpected=null;kioskSignBusy=false;kioskEmployee={id,name};
  document.getElementById('kSign').disabled=false;
  document.getElementById('kPinName').textContent=name;
@@ -5289,6 +5313,7 @@ function kioskChoose(id,name){
 }
 function kioskBack(){
  if(kioskWriteBusy)return;
+ kioskClearOwn();
  kioskVersion++;kioskToken='';kioskEmployee=null;kioskExpected=null;kioskSignBusy=false;
  const p=document.getElementById('kPinInput');if(p)p.value='';
  kioskShow('kList');
@@ -5319,6 +5344,7 @@ async function kioskLoadStatus(epoch=kioskVersion,employeeId=kioskEmployee?.id){
  const state=document.getElementById('kState'),btn=document.getElementById('kPunchBtn');
  kioskExpected={action:o?'CLOCK_OUT':'CLOCK_IN',id:o?.id||null};
  document.getElementById('kWho').textContent=x.employee.name;
+ kioskClearOwn();
  state.textContent=o?'Entrada '+kioskFmtTime(o.clock_in_at):last?'Última salida registrada: '+kioskFmtTime(last.clock_out_at):'Sin turno abierto';
  btn.textContent=o?'Registrar salida':'Registrar entrada';
  kioskMsg('kPunchMsg','');kioskShow('kPunch');btn.focus();return true;
@@ -8158,10 +8184,13 @@ function spanishMonthStep(delta){
     workDate=String(workDate||prompt('Fecha (AAAA-MM-DD):','')||'').trim();
     if(!workDate)return;
     if(!argentinaAttendanceIso(workDate+' 00:00'))return toast('Ingresá una fecha válida.');
+    if(window.saEditAttendanceEmployeeDay?.(employeeId,workDate)){close();return;}
+    if(workDate>localISODate())return toast('No se guardan fichajes futuros.');
     const ini=prompt('Entrada (hora argentina · AAAA-MM-DD HH:MM):',workDate+' 08:00');if(!ini)return;
     const out=prompt('Salida (hora argentina · AAAA-MM-DD HH:MM):',workDate+' 16:00');if(!out)return;
     const inIso=argentinaAttendanceIso(ini),outIso=argentinaAttendanceIso(out);
     if(!inIso||!outIso)return toast('Revisá la fecha y hora de entrada y salida.');
+    if(Date.parse(outIso)>Date.now())return toast('No se guardan fichajes futuros.');
     if(ini.trim().slice(0,10)!==workDate||Date.parse(outIso)<=Date.parse(inIso))return toast('La entrada debe corresponder a la fecha del fichaje y la salida ser posterior.');
     const reason=String(prompt('Motivo:','Fichaje olvidado corregido por Administración')||'').trim();if(!reason)return;
     addingAttendance=true;

@@ -57,6 +57,7 @@ h2{font-size:20px;letter-spacing:-.35px;color:#16243a}
    <div class="center"><div id="who" class="name"></div></div>
    <div id="state" class="state"></div>
    <button id="punchBtn" class="primary" onclick="punch()"></button>
+   <details id="own" style="margin-top:10px"><summary>Mis fichajes y extras</summary><div id="ownBody" aria-live="polite"></div></details>
    <button class="secondary" onclick="backToList()">Cancelar</button>
    <div id="punchMsg" class="msg muted"></div>
  </div>
@@ -64,7 +65,7 @@ h2{font-size:20px;letter-spacing:-.35px;color:#16243a}
    <div id="doneText" class="name" style="font-size:22px"></div>
    <div id="doneSub" class="small" style="margin-top:6px"></div>
  </div>
- <div class="footer">Acceso exclusivo para fichaje · No permite consultar sueldos, caja ni administración. La hora se registra en el servidor.</div>
+ <div class="footer">Acceso exclusivo para fichaje · Guardá tu PIN. La consulta solo muestra tus fichajes. La hora se registra en el servidor.</div>
 </div>
 <script>
 const E='https://pgtrdfukjkigvmsrcxlr.supabase.co/functions/v1/spanish-auditoria-fichaje';
@@ -102,7 +103,9 @@ async function loadEmployees(){
 function choose(id,name){
  selected={id,name};q('pinName').textContent=name;q('pin').value='';q('pinMsg').textContent='';show('pinCard');setTimeout(()=>q('pin').focus(),100)
 }
+function clearOwn(){q('own').open=false;q('ownBody').textContent=''}
 function backToList(){
+ clearOwn();
  token='';selected=null;current=null;q('pin').value='';q('pinMsg').textContent='';q('punchMsg').textContent='';
  if(personalEmployeeId){show('listCard');loadEmployees();return}
  show('listCard')
@@ -117,6 +120,19 @@ async function signin(){
   token=x.token;q('pin').value='';await status()
  }catch(e){q('pinMsg').textContent=e.message}
 }
+async function loadOwn(){
+ const my=token,d=q('own'),v=q('ownBody');
+ if(!my||!d.open)return;
+ v.textContent='Cargando…';
+ try{
+  const a=await api('my_attendance');
+  if(my!==token||!d.open)return;
+  const n=x=>Math.max(0,Number(x)||0);
+  v.innerHTML='<p class="small">Habituales: <b>'+n(a.habitual_hours)+' h</b><br>Extras registradas: <b>'+n(a.recorded_minutes)+' min</b><br>Confirmadas: <b>'+n(a.confirmed_minutes)+' min</b></p>'+
+   (a.days||[]).map(x=>'<div class="small" style="padding:4px 0;overflow-wrap:anywhere">'+esc((x.date||'').slice(8,10)+'/'+(x.date||'').slice(5,7))+' · '+n(x.minutes)+' min · '+esc(x.status)+(x.next_period?' · próximo cierre':x.carry?' · del cierre anterior':'')+'</div>').join('');
+ }catch(e){if(my===token&&d.open)v.textContent=e.message;}
+}
+q('own').addEventListener('toggle',loadOwn);
 async function status(){
  try{
   let x=await api('status');current=x;q('who').textContent=x.employee.name;
@@ -165,17 +181,19 @@ function punchPosition(onRetry){
  })
 }
 async function punch(){
+ if(!current||q('punchBtn').disabled)return;
  q('punchBtn').disabled=true;q('punchMsg').textContent='Registrando…';
  try{
   q('punchMsg').textContent='Verificando ubicación (solo en este fichaje)…';
   let policy=await api('policy');
   let geo=policy.geofence_enabled?await punchPosition(()=>q('punchMsg').textContent='La ubicación tarda; buscando otra lectura…'):null;
   q('punchMsg').textContent='Registrando fichaje…';
-  let x=await api('punch',{geo}),r=x.result,isIn=r.action==='CLOCK_IN';
+  let o=current?.open_entry;
+  let x=await api('punch',{geo,expected_action:o?'CLOCK_OUT':'CLOCK_IN',expected_entry_id:o?.id||null}),r=x.result,isIn=r.action==='CLOCK_IN';
   q('doneText').textContent=isIn?'Entrada registrada':'Salida registrada';
   let extra=!isIn&&Number(r.overtime_minutes||0)>0?' · extra '+Math.floor(r.overtime_minutes/60)+' h '+(r.overtime_minutes%60)+' min':'';
   q('doneSub').textContent=fmtTime(isIn?r.clock_in_at:r.clock_out_at)+(r.shift_changed?' · cambio de turno detectado':'')+extra;
-  show('doneCard');token='';selected=null;current=null;
+  clearOwn();show('doneCard');token='';selected=null;current=null;
   setTimeout(()=>{show('listCard');loadEmployees()},1500)
  }catch(e){q('punchMsg').textContent=e.message}
  finally{q('punchBtn').disabled=false}

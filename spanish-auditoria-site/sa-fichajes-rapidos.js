@@ -131,14 +131,20 @@
   function edit(row){
     if(row.p.kind==='manual'&&!row.t&&!row.manualEntry){dialog.close();if(typeof showAttendanceWeekForDay==='function')showAttendanceWeekForDay(row.e.id,row.day);else if(typeof timeReviewScreen==='function')timeReviewScreen(row.e.id);return;}
     const h=(v,f)=>v?fmtTime(v):f?fmtTime(f):'';
-    const dayOut=row.t?.clock_out_at||row.p.out;
+    const instant=Date.now(),today=localDay();
+    const dayOut=row.t?.clock_out_at||(!row.t&&row.p.out&&ms(row.p.out)<=instant?row.p.out:null);
+    const entry=row.t?.clock_in_at||(row.p.in&&ms(row.p.in)<=instant?row.p.in:null);
+    const mayHabitual=row.canAbsent&&!row.off&&row.p.kind!=='manual'&&row.p.out&&ms(row.p.out)<=instant;
     op={arr:[row],mode:'editar'};
     dialog.innerHTML='<header class="sa-quick-head"><div><h2 id="sa-quick-title">Editar día</h2><p>'+esc(row.e.name)+' · '+fmtDate(row.day)+(row.prior?' · Solo extra':'')+'</p></div></header>'+
-      '<div class="sa-quick-content"><div class="sa-quick-edit"><label>Entrada<input id="sa-quick-in" type="time" value="'+esc(h(row.t?.clock_in_at,row.p.in))+'"></label>'+
-      '<label>Salida<input id="sa-quick-out" type="time" value="'+esc(h(row.t?.clock_out_at,row.p.out))+'"></label></div>'+
+      '<div class="sa-quick-content"><div class="sa-quick-edit"><label>Entrada<input id="sa-quick-in" type="time" value="'+esc(h(entry))+'"></label>'+
+      '<label>Salida<input id="sa-quick-out" type="time" value="'+esc(h(dayOut))+'"></label></div>'+
       '<label class="sa-quick-reason" for="sa-quick-tomorrow"><input type="checkbox" id="sa-quick-tomorrow" '+(dayOut&&localDay(dayOut)!==row.day?'checked':'')+'> Sale al día siguiente</label>'+
       '<label class="sa-quick-reason" for="sa-edit-reason">Motivo opcional</label><input id="sa-edit-reason" type="text" maxlength="180" placeholder="Agregar nota">'+
-      '<p id="sa-quick-error" role="status"></p></div>'+
+      (row.day===today&&!row.t?.clock_out_at?'<p class="sa-quick-notice">Si el turno sigue abierto, dejá la salida en blanco.</p>':'')+
+      '<p id="sa-quick-error" role="status"></p>'+
+      '<div class="sa-quick-row">'+(mayHabitual?'<button type="button" data-sa-action="alternativa" data-sa-mode="turno">Habitual</button>':'')+
+      (row.canAbsent?'<button type="button" data-sa-action="alternativa" data-sa-mode="ausencia">Ausencia</button>':'')+'</div></div>'+
       '<footer class="sa-quick-footer sa-quick-row"><button type="button" data-sa-action="volver">Volver</button><button type="button" class="sa-quick-primary" data-sa-action="guardar">Guardar</button></footer>';
   }
   async function read(q){
@@ -175,6 +181,7 @@
     if(mode==='quitar_ausencia')r=await sb.rpc('audit_set_attendance_override',{p_employee_id:row.e.id,p_work_date:row.day,p_status:'CLEAR',p_reason:'Ausencia quitada por Administración'});
     else if(mode==='extra_day')r=await sb.rpc('audit_set_attendance_override',{p_employee_id:row.e.id,p_work_date:row.day,p_status:'EXTRA_DAY',p_reason:'Jornada en franco aprobada por Administración'+(note?': '+note:'')});
     else if(mode==='ausencia')r=await sb.rpc('audit_set_attendance_override',{p_employee_id:row.e.id,p_work_date:row.day,p_status:'ABSENT',p_reason:reason});
+    else if(mode==='editar'&&!times.out)r=await sb.rpc('audit_admin_record_open_entry',{p_employee_id:row.e.id,p_work_date:row.day,p_clock_in_at:times.in,p_expected_entry_id:row.t?.id||null,p_expected_updated_at:row.t?.updated_at||null,p_reason:reason});
     else if(row.t)r=await sb.rpc('audit_review_time_entry',{p_entry_id:row.t.id,p_action:'CORRECT',p_approved_minutes:mode==='editar'?null:0,p_clock_in_at:times.in,p_clock_out_at:times.out,p_reason:reason});
     else r=await sb.rpc('audit_admin_add_time_entry',{p_employee_id:row.e.id,p_work_date:row.day,p_clock_in_at:times.in,p_clock_out_at:times.out,p_reason:reason});
     if(r.error)throw Error(r.error.message||'El sistema no confirmó el guardado.');
@@ -187,9 +194,13 @@
     if(mode==='editar'){
       const a=dialog.querySelector('#sa-quick-in').value,b=dialog.querySelector('#sa-quick-out').value,
         next=dialog.querySelector('#sa-quick-tomorrow').checked,d=arr[0].day;
-      const inAt=d+'T'+a+':00-03:00',outAt=(next?nextDay(d):d)+'T'+b+':00-03:00';
-      if(!a||!b||!(ms(outAt)>ms(inAt))||ms(outAt)-ms(inAt)>24*60*60000||ms(outAt)>Date.now()){
-        dialog.querySelector('#sa-quick-error').textContent='Revisá entrada y salida. No se guardan horarios futuros.';return;
+      const t=arr[0].t, inAt=t?.clock_in_at&&fmtTime(t.clock_in_at)===a?t.clock_in_at:d+'T'+a+':00-03:00';
+      const outAt=b?(next?nextDay(d):d)+'T'+b+':00-03:00':null;
+      const error=dialog.querySelector('#sa-quick-error');
+      if(!a||!Number.isFinite(ms(inAt))||ms(inAt)>Date.now()){error.textContent='Ingresá una hora de entrada real, no futura.';return;}
+      if(!outAt&&(d!==localDay()||t?.clock_out_at)){error.textContent='Ingresá la salida real. Solo un turno abierto de hoy puede quedar sin salida.';return;}
+      if(outAt&&(!(ms(outAt)>ms(inAt))||ms(outAt)-ms(inAt)>24*60*60000||ms(outAt)>Date.now())){
+        error.textContent='La salida debe ser real, posterior a la entrada y no futura.';return;
       }
       manual={in:inAt,out:outAt};
     }
@@ -208,7 +219,7 @@
     if(ok.size)try{if(typeof loadPeople==='function'){await loadPeople();refreshOK=true;}}catch(_e){}
     rows=refreshOK?getRows():rows.filter(r=>!ok.has(r.key));
     selected=new Set();op=null;busy=false;
-    render((ok.size?ok.size+' guardado(s). ':'')+(fail.length?'Sin confirmar: '+fail.join(' · '):'')+(ok.size&&!refreshOK?'Recargá para actualizar los importes.':''));
+    render((ok.size?(manual&&!manual.out?'Entrada guardada. El turno sigue abierto. ':ok.size+' guardado(s). '):'')+(fail.length?'Sin confirmar: '+fail.join(' · '):'')+(ok.size&&!refreshOK?'Recargá para actualizar los importes.':''));
   }
   let loadTicket=0;
   function fillRows(){
@@ -248,26 +259,35 @@
         if(a==='lote')ask(rows.filter(r=>selected.has(r.key)&&r.p.kind!=='manual'),'turno');
         if(a==='extra_day'&&row?.off)ask([row],'extra_day');
         if(a==='guardar')save();
-        if(a==='detalle'&&row)edit(row);
+        if(a==='detalle'&&row){const current=payrolls().find(w=>w.id===row.payrollId);if(current)editDay(current.id,row.day);}
+        if(a==='alternativa'&&op?.arr.length===1)ask(op.arr,b.dataset.saMode);
       });
     }
     selected=new Set();op=null;rows=[];render();dialog.showModal();fillRows();
   }
   function editDay(id,day){
     const w=payrolls().find(x=>x.id===id), e=(typeof emps==='undefined'?[]:emps).find(x=>x.id===w?.employee_id);
-    if(!w||!e||w.status==='PAID'||w.source_mode==='LEGACY_CONFIRM'||day>localDay())return;
+    if(!w||!e||!e.active||w.status==='PAID'||w.source_mode==='LEGACY_CONFIRM'||!/^20\d{2}-\d{2}-\d{2}$/.test(day)||day>localDay())return false;
     const carry=priorCarry(w,day),prior=carry||advancesSunday(w)&&nextDay(w.period_start,-1)===day;
-    if(!prior&&(day<w.period_start||day>w.period_end||payrolls().some(x=>x.status==='PAID'&&x.employee_id===e.id&&x.period_start<=day&&x.period_end>=day)))return;
+    if(!prior&&(day<w.period_start||day>w.period_end||payrolls().some(x=>x.status==='PAID'&&x.employee_id===e.id&&x.period_start<=day&&x.period_end>=day)))return false;
     const marks=(typeof timeEntries==='undefined'?[]:timeEntries).filter(t=>t.employee_id===e.id&&t.work_date===day&&usable(t));
-    if(marks.length>1){if(dialog?.open)dialog.close();if(typeof showAttendanceWeekForDay==='function')showAttendanceWeekForDay(e.id,day);else timeReviewScreen(e.id);return;}
+    if(marks.length>1){if(dialog?.open)dialog.close();if(typeof showAttendanceWeekForDay==='function')showAttendanceWeekForDay(e.id,day);else timeReviewScreen(e.id);return true;}
     const shift=(typeof schedules==='undefined'?[]:schedules).find(s=>s.employee_id===e.id&&Number(s.iso_weekday)===(new Date(day+'T12:00Z').getUTCDay()||7));
     const o=(typeof attendanceOverrides==='undefined'?[]:attendanceOverrides).find(a=>a.employee_id===e.id&&a.work_date===day);
     const t=marks[0]||null, slot=shiftTimes(day,shift,t);
     if(!dialog?.open)open(id);else filterPayroll=id;
     const row={key:e.id+'|'+day,day,e,t,p:proposal(day,shift,marks)||{kind:'manual',label:'Editar horario',in:slot?.in,out:slot?.out},canAbsent:!!slot,pay:w.pay_date,schedule:shift,overrideStatus:o?.status||null,prior,carry,payrollId:id,manualEntry:true};
-    if(o?.status==='ABSENT'){ask([row],'quitar_ausencia');return;}
+    if(o?.status==='ABSENT'){ask([row],'quitar_ausencia');return true;}
     edit(row);
+    return true;
   }
+  function editEmployeeDay(eid,day){
+    const active=payrolls().filter(w=>w.employee_id===eid&&w.status!=='PAID'&&w.source_mode!=='LEGACY_CONFIRM');
+    const same=active.find(w=>w.period_start<=day&&w.period_end>=day);
+    const carry=active.find(w=>priorCarry(w,day)||advancesSunday(w)&&nextDay(w.period_start,-1)===day);
+    return !!((same&&editDay(same.id,day))||(carry&&carry!==same&&editDay(carry.id,day)));
+  }
+  window.saEditAttendanceEmployeeDay=editEmployeeDay;
   window.saEditAttendanceDay=editDay;
   window.saQuickAttendance=open;
   if(typeof timeReviewScreen==='function'){
