@@ -433,6 +433,12 @@ body #app :is(#closes,#recent) [data-sa-cash-sign="positive"] {color:#176444!imp
 body #app :is(#closes,#recent) [data-sa-cash-sign="negative"] {color:#a51e2b!important}
 body #app :is(#closes,#recent) [data-sa-cash-sign="neutral"] {color:#485a78!important}
 </style>
+<style id="sa-pos-owner-style">
+#posLiveRoot{min-width:0;max-width:100%;overflow-wrap:anywhere}.pos-live-actions{display:flex;flex-wrap:wrap;gap:.45rem;margin-bottom:.65rem}.pos-live-actions button[aria-pressed=true]{font-weight:700;outline:2px solid currentColor;outline-offset:-2px}.pos-live-cards{display:grid;gap:.45rem;grid-template-columns:minmax(0,1fr)}.pos-live-card{padding:.65rem;border:1px solid #cbd5e1;border-radius:.6rem;min-width:0}.pos-live-card small{display:block;margin-top:.2rem}.pos-live-alert{font-weight:700;color:#9a4211}.pos-live-status{font-size:.87rem}
+.pos-owner-dialog{width:min(94vw,740px);max-width:94vw;max-height:85dvh;padding:16px;border:0;border-radius:12px}
+.pos-owner-dialog input{width:100%;max-width:100%}
+.pos-live-card{overflow-wrap:anywhere}
+</style>
 </head>
 <body>
 <header><h1><span class="sa-brandmark sa-brandmark--registro" aria-hidden="true"><img src="/spanish-registro-180.png" width="32" height="32" alt=""></span><span>Spanish Auditoría</span></h1><button type="button" id="logout" class="hide">Cerrar sesión</button></header>
@@ -836,6 +842,118 @@ body #app :is(#closes,#recent) [data-sa-cash-sign="neutral"] {color:#485a78!impo
   else if (mobile.addListener) mobile.addListener(schedule);
   schedule();
 })();
+</script>
+<script id="sa-pos-owner-mount">
+if(new URLSearchParams(location.search).get('pos-owner')==='1') addEventListener('DOMContentLoaded',()=>{
+/* Pantalla de solo lectura; el servidor vuelve a validar ADMIN en cada GET. */
+function spanPOSLive(root, load, options={}) {
+  let last=null, pending=false, timer=null, generation=0, tab='open', only=false;
+  const tFormat=new Intl.DateTimeFormat('es-AR',{timeZone:'America/Argentina/Buenos_Aires',dateStyle:'short',timeStyle:'short'});
+  const formatMoney=new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS',maximumFractionDigits:2});
+  const labels={DELETE_ITEM:'Ítem quitado',VOID_ITEM:'Ítem anulado',ANULAR_MESA:'Mesa anulada',VOID_ORDER:'Mesa anulada',ADMIN_HISTORY_VOID:'Anulada después del cobro',POST_CLOSE_VOID_ORDER:'Anulada después del cobro',ADMIN_DELETE_TABLE:'Mesa quitada del plano',ADMIN_TOGGLE_TABLE:'Mesa ocultada'};
+  const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
+  const fmt=(at)=>at?tFormat.format(new Date(at*1000)):'';
+  const amt=(amount)=>amount==null?'':formatMoney.format(amount/100);
+  function render(message){
+    const d=last?.snapshot;
+    const tools=el('div',null,'pos-live-actions');
+    for(const [key,label] of [['open','Mesas'],['events','Anulaciones']]){
+      const b=el('button',label); b.type='button'; b.setAttribute('aria-pressed',String(key===tab));b.onclick=()=>{tab=key;render(message)}; tools.append(b);
+    }
+    if(tab==='events'){
+      const b=el('button',only?'Ver todas':'Solo alertas'); b.type='button';b.onclick=()=>{only=!only;render(message);};tools.append(b);
+    }
+    const status=el('p',message||(d?(last.live?'En vivo · '+fmt(d.captured):'Sin sincronización reciente · Último dato: '+fmt(d.captured)):'Esperando datos de PC1.'),'pos-live-status');status.setAttribute('role','status');
+    let rows=d?.[tab]||[];
+    if(tab==='events'&&only)rows=rows.filter(x=>x.flags?.length);
+    const cards=el('div',null,'pos-live-cards');
+    for(const row of rows){
+      const line=el('article',null,'pos-live-card');
+      line.append(el('strong',tab==='closes'?'Caja: '+(row.box||'Sin identificar'):row.table||'Mesa sin identificar'));
+      if(tab==='events')line.append(el('div',[labels[row.kind],row.reason].filter(Boolean).join(' · ')));
+      if(tab==='closes'){
+        const result=!row.confirmed?'Arqueo sin confirmar':row.possible_duplicate?'Posible arqueo repetido':row.amount==null?'Diferencia sin dato':
+          row.amount<0?'Faltante '+amt(-row.amount):row.amount>0?'Sobrante '+amt(row.amount):'Sin diferencia';
+        line.append(el('div',result,row.confirmed&&row.amount<0?'pos-live-alert':null));
+        line.append(el('small',[row.kind==='FINAL'?'Final':'Parcial',row.closer?'Cerró: '+row.closer:''].filter(Boolean).join(' · ')));
+      }
+      if(tab==='paid')line.append(el('div',amt(row.amount)));
+      if(tab==='open'&&row.state)line.append(el('div',row.state==='READY'?'Listo':'En preparación'));
+      line.append(el('small',[fmt(row.at),row.user,row.age!=null?Math.floor(row.age/60)+' min desde la carga':''].filter(Boolean).join(' · ')));
+      if(row.flags?.length)line.append(el('small',row.flags.map(f=>({LATE_ITEM:'Quita tardía',SENT:'Ya enviado',PAID_VOID:'Después del cobro'}[f])).filter(Boolean).join(' · '),'pos-live-alert'));
+      cards.append(line);
+    }
+    if(!rows.length&&d)cards.append(el('p','No hay movimientos para mostrar.'));
+    if(d?.events_truncated&&tab==='events')cards.append(el('p','Se muestran los últimos 35 movimientos del día.'));
+    if(d?.open_truncated&&tab==='open')cards.append(el('p','Se muestran las primeras 80 mesas.'));
+    root.replaceChildren(status,tools,cards);
+  }
+  async function refresh(){
+    if(pending||root.closest('section')?.classList.contains('hide')||document.hidden)return;
+    pending=true;
+    const request=++generation;
+    try{const next=await load();if(request!==generation)return;last=next;render();}
+    catch(e){
+      if(request!==generation)return;
+      if(e?.status===401){last=null;render('Vista disponible solo para el titular.');}
+      else{const recent=last?.snapshot;render(recent?'Sin conexión · Último dato: '+fmt(recent.captured):'No hay conexión con la vista del POS.');}
+    }finally{if(request===generation)pending=false;}
+  }
+  return {start(){if(timer===null){refresh();timer=setInterval(refresh,20000);}},stop(){if(timer!==null)clearInterval(timer);timer=null;generation++;pending=false;last=null;root.replaceChildren();},refresh};
+}
+if(typeof module!=='undefined')module.exports=spanPOSLive;
+
+window.spanPOSLive=spanPOSLive;
+/* Append after the current Render runtime and panel.js; opt-in entry URL ?pos-owner=1. */
+(()=>{
+ if(new URLSearchParams(location.search).get('pos-owner')!=='1'||FICHAJE_MODE)return;
+ const install=()=>{
+  const app=document.getElementById('app');if(!app)return;
+  const button=document.createElement('button');button.type='button';button.textContent='POS en vivo';app.prepend(button);
+  const dialog=document.createElement('dialog');dialog.className='pos-owner-dialog';app.append(dialog);
+  const close=document.createElement('button');close.type='button';close.textContent='Cerrar';dialog.append(close);
+  const form=document.createElement('form');const label=document.createElement('label');label.textContent='Clave privada del titular';
+  const input=document.createElement('input');input.type='password';input.required=true;input.autocomplete='off';input.minLength=43;input.maxLength=128;label.append(input);
+  const submit=document.createElement('button');submit.type='submit';submit.textContent='Ver POS';form.append(label,submit);dialog.append(form);
+  const contents=document.createElement('div');dialog.append(contents);
+  const enroll=document.createElement('button');enroll.type='button';enroll.textContent='Generar clave en esta PC';dialog.append(enroll);
+  const enrollment=document.createElement('section');enrollment.hidden=true;dialog.append(enrollment);
+  let pairingGeneration=0;
+  enroll.addEventListener('click',async()=>{
+   if(!dialog.open||!TOKEN_OK.test(tok)||!globalThis.isSecureContext||!globalThis.crypto?.subtle)return;
+   const generation=++pairingGeneration, currentSession=tok;
+   const random=crypto.getRandomValues(new Uint8Array(32));
+   const secret=btoa(String.fromCharCode(...random)).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
+   const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(secret)));
+   if(generation!==pairingGeneration||!dialog.open||tok!==currentSession)return;
+   const verifier=Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('');
+   const note=document.createElement('p');note.textContent='Guardá esta clave en tu gestor de contraseñas. No me la mandes ni la pegues en un enlace. Compartí solo el código de vinculación de abajo.';
+   const key=document.createElement('input');key.type='password';key.readOnly=true;key.value=secret;key.autocomplete='off';key.setAttribute('aria-label','Clave privada, no compartir');
+   const reveal=document.createElement('button');reveal.type='button';reveal.textContent='Mostrar clave privada';reveal.onclick=()=>{const show=key.type==='password';key.type=show?'text':'password';reveal.textContent=show?'Ocultar clave privada':'Mostrar clave privada';};
+   const label=document.createElement('label');label.textContent='Código de vinculación para compartir';const code=document.createElement('input');code.readOnly=true;code.value=verifier;label.append(code);
+   const copy=document.createElement('button');copy.type='button';copy.textContent='Copiar código de vinculación';copy.onclick=async()=>{try{await navigator.clipboard.writeText(verifier);copy.textContent='Código copiado';}catch{code.select();}};
+   enrollment.replaceChildren(note,key,reveal,label,copy);enrollment.hidden=false;
+  });
+  let owner='',session='',panel=null; const reset=()=>{panel?.stop();panel=null;owner='';session='';input.value='';form.hidden=false;pairingGeneration++;enrollment.replaceChildren();enrollment.hidden=true;};
+  close.addEventListener('click',()=>dialog.close());dialog.addEventListener('close',reset);
+  button.addEventListener('click',()=>{if(!app.classList.contains('hide')&&TOKEN_OK.test(tok)&&!dialog.open)dialog.showModal()});
+  new MutationObserver(()=>{if(app.classList.contains('hide')&&dialog.open)dialog.close()}).observe(app,{attributes:true,attributeFilter:['class']});
+  form.onsubmit=(event)=>{
+   event.preventDefault();owner=input.value;input.value='';session=tok;form.hidden=true;
+   panel=spanPOSLive(contents,async()=>{
+    if(!owner||!dialog.open||tok!==session){dialog.close();throw Object.assign(new Error(),{status:401});}
+    const response=await fetch(U+'/functions/v1/spanish-auditoria-pos-owner-feed',{cache:'no-store',
+       headers:{apikey:K,'X-Audit-Session':session,'X-Pos-Owner-Read':owner},signal:AbortSignal.timeout(8000)});
+    if(!response.ok){if(response.status===401){reset();contents.textContent='No se pudo verificar el acceso.';}throw Object.assign(new Error(),{status:response.status});}
+    return response.json();
+   });
+   panel.start();
+  };
+ };
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
+})();
+
+},{once:true});
 </script>
 </body>
 </html>
