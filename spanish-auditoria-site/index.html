@@ -942,7 +942,7 @@ window.spanPOSLive=spanPOSLive;
    event.preventDefault();owner=input.value;input.value='';session=tok;form.hidden=true;
    panel=spanPOSLive(contents,async()=>{
     if(!owner||!dialog.open||tok!==session){dialog.close();throw Object.assign(new Error(),{status:401});}
-    const response=await fetch(U+'/functions/v1/spanish-auditoria-pos-owner-feed',{cache:'no-store',
+    const response=await fetch(U+'/functions/v1/spanish-auditoria-pc-status/owner-live',{cache:'no-store',
        headers:{apikey:K,'X-Audit-Session':session,'X-Pos-Owner-Read':owner},signal:AbortSignal.timeout(8000)});
     if(!response.ok){if(response.status===401){reset();contents.textContent='No se pudo verificar el acceso.';}throw Object.assign(new Error(),{status:response.status});}
     return response.json();
