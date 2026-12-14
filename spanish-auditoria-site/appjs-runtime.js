@@ -2372,7 +2372,7 @@ function qrItemsNext(message=''){
  (message?'<div class="small spanish-qr-note">'+esc(message)+'</div>':'')+
  (d.photo_attached&&d.photoFile?'<div class="calc small">✓ La foto original ya está vinculada a esta factura.</div>':'')+
  '<div class="spanish-qr-photo-actions">'+
- (d.photo_attached&&d.photoFile?'<button type="button" class="primary" onclick="qrItemsSelected(qrItemsCtx.photoFile)">↻ Releer la misma foto (sin duplicarla)</button>':'')+
+ (d.photoFile?'<button type="button" class="primary" onclick="qrItemsSelected(qrItemsCtx.photoFile)">Leer la foto del comprobante</button>':'')+
  '<button type="button" class="primary" onclick="document.getElementById(\'qrItemsCamera\').click()">📷 Foto de artículos</button>'+
  '<button type="button" onclick="document.getElementById(\'qrItemsFile\').click()">Elegir foto o PDF</button>'+
  '<button type="button" onclick="qrItemsFinishPending()">Dejar artículos pendientes</button></div>'+
@@ -2390,14 +2390,14 @@ async function qrItemsSelected(file){
  const d=qrItemsCtx;if(!d||!file)return;
  const pdf=file.type==='application/pdf'||/\.pdf$/i.test(file.name||'');
  if(!pdf&&!String(file.type||'').startsWith('image/'))return A('Usá una foto o PDF.');
- if(d.photo_attached&&d.photoFile!==file)return qrItemsNext('Ya se vinculó una foto. Podés releer el original sin crear otro adjunto.');
+ if(!d.attachedFiles)d.attachedFiles=new Set();
  M('<h3>Vinculando foto y leyendo artículos</h3><div class="calc" id="billPhotoStatus">Guardando la foto original…</div>');
  billPhotoFile=file;
  try{
   // Primero guardar original; al releerlo jamás generar otra evidencia.
-  if(!d.photo_attached){
+  if(!d.attachedFiles.has(file)){
    await billAttachVerified(d.invoice_id,file);
-   d.photo_attached=true;d.photoFile=file;
+   d.attachedFiles.add(file);d.photo_attached=true;d.photoFile=file;
   }
   billPhotoFile=null;
  }catch(err){
@@ -2469,16 +2469,19 @@ async function saveFiscalQrBill(){
    }
    invoiceId=r.data.id
   }
+  const attachedFiles=new Set();
   let warning='';
   if(qrEvidenceFile&&!old){
-   try{await upload(null,invoiceId,[qrEvidenceFile])}
-   catch(e){warning='El QR quedó registrado, pero su archivo adjunto requiere revisión.'}
+   try{await billAttachVerified(invoiceId,qrEvidenceFile);attachedFiles.add(qrEvidenceFile)}
+   catch(e){warning='La foto todavía no está vinculada. Podés reintentar leyéndola.'}
   }
-  qrItemsCtx=null;
+  const sourceFile=qrEvidenceFile;
+  qrItemsCtx={supplier:s.id,invoice_id:invoiceId,doc:q.doc,date:q.date,total:q.total,
+   photoFile:sourceFile,photo_attached:attachedFiles.has(sourceFile),attachedFiles};
   pendingFiscalQr=null;qrEvidenceFile=null;billPreferredSupplier='';
   X();await loadSuppliers();
   controlLoad(true);miDiaLoad();
-  A((old?'Factura ya registrada, sin duplicar. ':'Factura registrada. ')+s.name+' · '+q.doc+' · '+money(q.total)+'.'+(warning?'\n'+warning:''))
+  qrItemsNext(warning)
  }catch(e){A('No se pudo completar: '+String(e?.message||e))}
  finally{busyBtn('qrSave',false)}
 }
@@ -2759,7 +2762,9 @@ async function documentSelected(file,preferredSupplier=''){
   if(allMatched&&!safePackages)missing.push('presentaciones');
   if(rows.length&&Number(p.total)>0&&Math.abs(rowsTotal-Number(p.total))>.02)missing.push('total sin conciliar');
   // Las fotos que no se puedan procesar COMPLETAS van a la bandeja, no al registro de facturas.
-  if(missing.length){await billReadFailed(p,missing);return}
+  if(missing.length&&(!rows.length||!hasCatalog)){await billReadFailed(p,missing);return}
+  // A readable detail without a fiscal QR or with mixed taxes still allows manual review.
+  // The stock button stays locked until all rows and the invoice total reconcile.
   billReviewForm(p)
  }catch(e){
   await billReadFailed({ocrLineText:billOcrText||'',raw:String(e?.message||e)},['lectura incompleta'])
@@ -2785,7 +2790,7 @@ function billExtractItemRows(text,catalog=null,supplierId=''){
   const line=lines[idx];if(excluded.test(line))continue;
   const m=line.match(/^(.{4,125}?)\s+(\d+(?:[.,]\d{1,3})?)\s*(?:UN|U|UND|KG|KGS|LT|LTS|CJ|PZ)?\s+\$?\s*(\d[\d.,]*)\s+\$?\s*(\d[\d.,]*)\s*$/i);
   if(!m)continue;
-  const description=m[1].replace(/^\d{3,14}\s+/,'').trim();
+  const description=m[1].replace(/^\d{1,14}\s+/,'').replace(/jam[?�]n/gi,'jamón').trim();
   const qty=billNum(m[2]),unit=billNum(m[3]),lineTotal=billNum(m[4]);
   if(description.length<4||!Number.isFinite(qty)||qty<=0||qty>100000||
    !Number.isFinite(unit)||unit<=0||!Number.isFinite(lineTotal)||lineTotal<=0)continue;
@@ -2854,7 +2859,9 @@ function billPrepareProposal(p,catalog){
  const sum=extracted.reduce((s,x)=>s+Number(x.line_total_final||0),0);
  const grand=Number(p.total||0);
  const autoTax=extracted.length&&extracted.every(x=>Number(x.quantity)>0)&&
-  taxAmount>0&&sum>0&&grand>0&&Math.abs(sum+taxAmount-grand)<=.02;
+  taxAmount>0&&sum>0&&grand>0&&Math.abs(sum+taxAmount-grand)<=.02&&
+  // If the document does not prove a common rate, never spread mixed IVA by proportion.
+  Math.abs(sum*billNum(tax[0].split('%')[0])/100-taxAmount)<=.02;
  if(autoTax){
   let assigned=0;
   extracted.forEach((x,i)=>{
@@ -2869,6 +2876,7 @@ function billPrepareProposal(p,catalog){
 function billRemapProposal(){
  if(!billAutoProposal?.catalog)return billReviewLines();
  const supplier=document.getElementById('brSupplier')?.value||'';
+ const order=document.getElementById('brOrder');if(order)order.innerHTML=billOrderOptions(supplier);
  billAutoProposal.rows=billMatchItemRows(billAutoProposal.rows.map(x=>({...x,match_id:'',ingredient_id:''})),billAutoProposal.catalog,supplier);
  billReviewLines()
 }
@@ -2887,17 +2895,17 @@ function billReviewLines(){
  proposal.can_post_all=balanced;
  host.innerHTML='<div class="calc" style="margin:12px 0"><b>Artículos: '+linked+' de '+rows.length+' vinculados</b>'+
  '<div class="small muted">Importe final de artículos (con impuestos) '+money(sum)+' · Total de boleta '+(total>0?money(total):'sin verificar')+'</div>'+(rows.some(x=>x.ocr_review)?'<div class="small muted">Revisá cantidad e importe de los artículos detectados: el OCR no pudo validar todas las columnas.</div>':'')+
- '<div class="small '+(balanced?'ok':'muted')+'">'+(balanced?'Detalle conciliado.':'Detalle por verificar.')+'</div></div>'+
+ '<div class="small '+(balanced?'ok':'muted')+'">'+(balanced?'Detalle conciliado.':'Revisá los importes finales por renglón: el sistema no reparte impuestos sin respaldo.')+'</div></div>'+
  (proposal.error?'<p class="small bad">'+esc(proposal.error)+'</p>':'')+
  (rows.length?'<div class="table"><table><thead><tr><th>Artículo leído</th><th>Cantidad</th><th>Total</th><th>Producto del proveedor</th></tr></thead><tbody>'+
- rows.map((x,i)=>'<tr><td>'+esc(x.description)+'</td><td><input type="text" inputmode="decimal" data-br-qty="'+i+'" aria-label="Cantidad" style="min-width:62px;max-width:88px" value="'+esc(decimalInputValue(x.quantity||0))+'"></td>'+'<td><input type="text" inputmode="decimal" data-br-total="'+i+'" aria-label="Importe final con impuestos" style="min-width:85px;max-width:120px" value="'+esc(decimalInputValue(x.line_total_final||0))+'"></td>'+
+ rows.map((x,i)=>'<tr><td>'+esc(x.description)+billUnitDelta(x,products)+'</td><td><input type="text" inputmode="decimal" data-br-qty="'+i+'" aria-label="Cantidad" style="min-width:62px;max-width:88px" value="'+esc(decimalInputValue(x.quantity||0))+'"></td>'+'<td><input type="text" inputmode="decimal" data-br-total="'+i+'" aria-label="Importe final con impuestos" style="min-width:85px;max-width:120px" value="'+esc(decimalInputValue(x.line_total_final||0))+'"></td>'+
  '<td><select data-br-match="'+i+'" style="min-width:115px;max-width:200px"><option value="">Sin identificar</option>'+
  products.map(p=>'<option value="'+esc(p.id)+'" '+(p.id===x.match_id?'selected':'')+'>'+
  esc((proposal.catalog.ingredients||[]).find(t=>t.id===p.ingredient_id)?.name||'Producto')+' · '+esc(p.presentation)+'</option>').join('')+
  '</select></td></tr>').join('')+'</tbody></table></div>':
  '<p class="small muted">No se encontraron artículos confiables.</p>');
  const button=document.getElementById('brSave');
- if(button){button.textContent=balanced?'Confirmar artículos y actualizar stock':'Artículos pendientes de revisión';button.disabled=!balanced;
+ if(button){button.textContent=balanced?'Confirmar artículos recibidos':'Artículos pendientes de revisión';button.disabled=!balanced;
  button.setAttribute('aria-label',balanced?'Confirmar factura y productos':'Lectura incompleta: no se puede registrar')}
 
 }
@@ -2917,6 +2925,17 @@ function billSelectMatch(e){
  billReviewLines()
 }
 
+function billUnitDelta(row,products){
+ const p=products.find(x=>x.id===row.match_id);
+ if(!p||Number(p.units_per_pack)!==1||!(Number(row.quantity)>0)||!(Number(row.line_total_final)>0))return '';
+ const unit=Number(row.line_total_final)/Number(row.quantity),before=p.price_basis==='PRECIO_FINAL'?Number(p.pack_price):0;
+ return '<div class="small muted">'+money(unit)+' por unidad base'+(before>0?' · '+((unit/before-1)*100).toLocaleString('es-AR',{maximumFractionDigits:1,signDisplay:'exceptZero'})+'% vs. referencia registrada':'')+'</div>'
+}
+function billOrderOptions(supplier){
+ return '<option value="">Sin pedido vinculado</option>'+((billAutoProposal?.catalog?.orders||[])
+ .filter(o=>o.supplier_id===supplier&&['ENVIADO','RECIBIDO','APROBADO'].includes(o.status))
+ .map(o=>'<option value="'+esc(o.id)+'">'+esc(o.order_date)+' · '+esc(o.status)+'</option>').join(''))
+}
 function billReviewForm(p){
  const opts='<option value="">Elegir proveedor…</option>'+supplierOptions(p.supplier||'');
  const totalAuto=+p.total>0,req=requestKey(),qr=!!p.qrVerified,qrLocked=!!qrItemsCtx;
@@ -2929,11 +2948,15 @@ function billReviewForm(p){
  '<label>Número</label><input id="brDoc" '+(qrLocked?'readonly':'')+' value="'+esc(p.doc||'')+'">'+(!p.doc?'<div class="small bad">Falta número.</div>':'')+
  '<label>Total</label><input id="brTotal" '+(qrLocked?'readonly':'')+' oninput="billReviewLines()" type="text" inputmode="decimal" autocomplete="off" value="'+esc(totalAuto?decimalInputValue(p.total):'')+'">'+
  (!totalAuto?'<div class="small bad">Falta importe.</div>':'')+
- '<div class="small muted" style="margin-top:10px">Se registra únicamente la factura: sin movimientos de stock ni modificaciones de costos.</div>'+
+ '<div class="small muted">La fecha fiscal no reemplaza la fecha del pedido. Vinculá el pedido si ya lo cargaste.</div>'+
+ '<label>Pedido vinculado (opcional)</label><select id="brOrder">'+billOrderOptions(p.supplier||'')+'</select>'+
+ '<div id="brLines"></div>'+
+ '<p class="small muted">Confirmá artículos solo si la mercadería se recibió. Una boleta sin detalle no suma stock.</p>'+
  '<details style="margin-top:12px"><summary class="small muted">Observaciones y datos leídos</summary>'+
  '<label>Observaciones</label><textarea id="brNotes">Cargada desde '+esc(p.sourceType==='PDF'?'PDF':'foto')+'.</textarea>'+
  '<pre style="white-space:pre-wrap;font-size:11px;max-height:220px;overflow:auto">'+esc((p.raw||'').slice(0,16000))+'</pre></details>'+
- '<button id="brSave" class="primary" style="width:100%;margin-top:12px;min-height:56px" onclick="savePhotoBill(true)">Guardar boleta · sin stock</button>'+
+ '<button id="brSave" class="primary" style="width:100%;margin-top:12px;min-height:56px" onclick="savePhotoBill(false)">Confirmar artículos recibidos</button>'+
+ (!qrLocked?'<button type="button" onclick="savePhotoBill(true)">Guardar solo boleta</button>':'')+
  (qrLocked?'<button type="button" style="width:100%;margin-top:9px" onclick="qrItemsNext()">↻ Volver a lectura de foto</button>'+
  '<button type="button" style="width:100%;margin-top:9px" onclick="qrItemsFinishPending()">Terminar con artículos pendientes</button>':''));
  const list=document.getElementById('brLines');
@@ -2997,6 +3020,7 @@ async function savePhotoBill(onlyInvoice=true){
   if(qrItemsCtx&&old?.id!==qrItemsCtx.invoice_id)throw Error('No coincide la factura del QR. No se agregó mercadería.');
   if(old&&Math.abs(Number(old.amount)-amount)>.02)throw Error('Esta factura ya figura con otro importe. No se duplicó.');
   const proposal=billAutoProposal;
+  if(!onlyInvoice&&!confirm('¿Confirmás que estos artículos y cantidades se recibieron hoy?'))return;
   const ready=!onlyInvoice&&!!proposal?.can_post_all&&Array.isArray(proposal.rows)&&proposal.rows.length>0;
   if(ready){
    const products=proposal.catalog?.products||[];
@@ -3008,7 +3032,7 @@ async function savePhotoBill(onlyInvoice=true){
    const result=await comprasApi('invoice_receipt',{supplier_id:supplier,
     request_key:brReq.value,existing_invoice_id:qrItemsCtx?.invoice_id||old?.id||null,create_invoice:!qrItemsCtx&&!old,
     document_type:'FACTURA',document_number:doc,document_date:date,document_total:amount,
-    due_date:null,partial_document:false,
+    due_date:null,order_id:document.getElementById('brOrder')?.value||null,partial_document:false,
     source_kind:proposal.qr_verified?'FACTURA_QR':'MANUAL',
     notes:(brNotes.value||'').trim().slice(0,500),lines});
    const invoiceId=result.invoice_id||old?.id;
@@ -6827,17 +6851,25 @@ function invRender(){
  const d=invState.diagnostics||{},items=invState.ingredients||[];
  if(invTab==='stock'){
   const without=items.filter(x=>x.stock===null).length;
+  const tracked=Array.isArray(invState.consumption)?invState.consumption:[];
+  const consumptionHtml='<details open><summary><b>Compras y consumo POS</b></summary>'+
+   '<p class="inv-hint">Desde '+invEsc(d.period_since||'—')+' · POS cerrado al '+invEsc(d.latest_json||'—')+
+   '. No hace falta contar para estimar consumo; el conteo inicia el stock.</p>'+
+   tracked.map(x=>'<div style="padding:7px 0"><b>'+invEsc(x.name)+'</b> · consumo '+invNum(x.pos_usage)+' '+invEsc(x.unit)+
+    (x.generic_usage>0?' ('+invNum(x.generic_usage)+' '+invEsc(x.unit)+' por receta genérica)':'')+
+    (x.received_lines>0?' · compras recibidas '+invNum(x.received)+' '+invEsc(x.unit):' · sin compras recibidas cargadas')+'</div>').join('')+
+   (tracked.length?'':'<p class="inv-hint">Sin consumo identificado en el período.</p>')+'</details>';
   const alerts=items.filter(x=>x.stock!==null&&x.target_stock_quantity!==null&&Number(x.stock)<=Number(x.target_stock_quantity)).length;
-  root.innerHTML='<h3>Existencias y reposición</h3><div class="inv-grid"><div>Insumos <b>'+items.length+'</b></div><div>Sin conteo <b class="inv-warn">'+without+'</b></div><div>Recetas revisadas <b>'+Number(d.recipe_count||0)+'</b></div><div>Bajo mínimo <b class="inv-warn">'+alerts+'</b></div><div>Boletas para clasificar o detallar <b class="inv-warn">'+Number(d.invoices_need_review||0)+'</b></div></div>'+
+  root.innerHTML=consumptionHtml+'<h3>Existencias y reposición</h3><div class="inv-grid"><div>Insumos <b>'+items.length+'</b></div><div>Sin conteo <b class="inv-warn">'+without+'</b></div><div>Recetas revisadas <b>'+Number(d.recipe_count||0)+'</b></div><div>Bajo mínimo <b class="inv-warn">'+alerts+'</b></div><div>Boletas para clasificar o detallar <b class="inv-warn">'+Number(d.invoices_need_review||0)+'</b></div></div>'+
    '<p class="inv-hint">Última captura POS: '+invEsc(d.latest_snapshot||'sin datos')+' · Último JSON final: '+invEsc(d.latest_json||'sin datos')+' · Detalle vendido cubierto por recetas: '+Number(d.sales_covered||0)+'/'+Number(d.sales_rows||0)+' líneas. El saldo es TEÓRICO; no certifica diferencias físicas y excluye ventas del mismo día del conteo.</p>'+
    '<div class="inv-actions"><button type="button" data-inv-tab="docs">Revisar '+Number(d.invoices_need_review||0)+' boletas sin resolver</button></div>'+
    '<div class="inv-field"><label>Buscar mercadería</label><input id="invSearch" placeholder="Escribí queso, cerveza, carne…" value="'+invEsc(invSearch)+'"></div>'+
    '<div class="inv-table"><table><thead><tr><th>Insumo</th><th>Stock estimado</th><th>Mínimo</th><th>Estado</th><th>Acción</th></tr></thead><tbody>'+
    items.map(i=>{
     const warn=i.stock!==null&&i.target_stock_quantity!==null&&Number(i.stock)<=Number(i.target_stock_quantity);
-    const status=i.stock===null?'SIN CONTEO':warn?'REPOSICIÓN':i.status==='ESTIMADO'?'ESTIMADO':i.status;
+    const status=i.stock===null?(i.status||'SIN CONTEO'):warn?'REPOSICIÓN':i.status==='ESTIMADO'?'ESTIMADO':i.status;
     const normalized=String(i.name).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
-    return '<tr data-inv-name="'+invEsc(normalized)+'"><td><b>'+invEsc(i.name)+'</b><small> '+invEsc(i.unit)+'</small></td><td>'+(i.stock===null?'—':invNum(i.stock))+'</td><td>'+(i.target_stock_quantity==null?'—':invNum(i.target_stock_quantity))+'</td><td><span class="inv-status '+(warn?'inv-warn':'')+'">'+invEsc(status)+'</span></td><td><button type="button" data-inv-count="'+invEsc(i.id)+'">Contar</button> <button type="button" data-inv-target="'+invEsc(i.id)+'">Mín.</button></td></tr>'
+    return '<tr data-inv-name="'+invEsc(normalized)+'"><td><b>'+invEsc(i.name)+'</b><small> '+invEsc(i.unit)+'</small></td><td>'+(i.stock===null?'—':invNum(i.stock))+(Number(i.generic_used||0)>0?'<small> · incluye receta genérica</small>':'')+'</td><td>'+(i.target_stock_quantity==null?'—':invNum(i.target_stock_quantity))+'</td><td><span class="inv-status '+(warn?'inv-warn':'')+'">'+invEsc(status)+'</span></td><td><button type="button" data-inv-count="'+invEsc(i.id)+'">Contar</button> <button type="button" data-inv-target="'+invEsc(i.id)+'">Mín.</button></td></tr>'
    }).join('')+'</tbody></table></div>';
   invFilter();return
  }
