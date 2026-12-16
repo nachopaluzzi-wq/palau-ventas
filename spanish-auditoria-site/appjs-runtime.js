@@ -2469,19 +2469,17 @@ async function saveFiscalQrBill(){
    }
    invoiceId=r.data.id
   }
-  const attachedFiles=new Set();
-  let warning='';
-  if(qrEvidenceFile&&!old){
-   try{await billAttachVerified(invoiceId,qrEvidenceFile);attachedFiles.add(qrEvidenceFile)}
-   catch(e){warning='La foto todavía no está vinculada. Podés reintentar leyéndola.'}
-  }
   const sourceFile=qrEvidenceFile;
-  qrItemsCtx={supplier:s.id,invoice_id:invoiceId,doc:q.doc,date:q.date,total:q.total,
-   photoFile:sourceFile,photo_attached:attachedFiles.has(sourceFile),attachedFiles};
-  pendingFiscalQr=null;qrEvidenceFile=null;billPreferredSupplier='';
-  X();await loadSuppliers();
-  controlLoad(true);miDiaLoad();
-  qrItemsNext(warning)
+  pendingFiscalQr=null;qrEvidenceFile=null;qrItemsCtx=null;billPreferredSupplier='';
+  let warning='';
+  if(sourceFile&&!old){
+   try{await billAttachVerified(invoiceId,sourceFile)}
+   catch(_e){warning=' La foto no quedó adjunta. No vuelvas a cargar la boleta.'}
+  }
+  X();
+  try { await loadSuppliers();controlLoad(true);miDiaLoad(); }
+  catch(_e){warning+=' La boleta está guardada; recargá para actualizar el saldo.'}
+  A((old?'La boleta ya estaba en la cuenta corriente.':'Boleta guardada en cuenta corriente.')+warning)
  }catch(e){A('No se pudo completar: '+String(e?.message||e))}
  finally{busyBtn('qrSave',false)}
 }
@@ -2509,12 +2507,11 @@ function documentForm(id=''){
  '<div class="manual-bill-head"><h3>Cargar boleta</h3></div>'+
  '<div style="border:1px solid #d9e1e9;border-radius:14px;padding:13px;margin:12px 0;background:#f8fafc">'+
  '<button class="primary" type="button" style="width:100%;min-height:60px;font-weight:800" onclick="startFiscalQrScanner()">▣ QR con cámara</button>'+
- '<button type="button" style="width:100%;margin-top:9px;min-height:52px;font-weight:800" onclick="openManualBill()">✎ Carga manual</button>'+
 
 
  ''+
  '</div>'+
- '<details id="manualBillDetails" style="margin:12px 0;padding:12px;border:1px solid #e2e8f0;border-radius:12px"><summary style="cursor:pointer;font-weight:700;padding:4px">Datos de la boleta</summary><div style="padding-top:12px">'+
+ '<details id="manualBillDetails" open style="margin:12px 0;padding:12px;border:1px solid #e2e8f0;border-radius:12px"><summary style="cursor:pointer;font-weight:700;padding:4px">Datos de la boleta</summary><div style="padding-top:12px">'+
  '<input id="mbReq" type="hidden" value="'+requestKey()+'">'+
  '<div class="manual-bill-fields">'+
    '<div class="manual-bill-field full"><label for="mbSupplier">Proveedor</label>'+
@@ -2528,7 +2525,7 @@ function documentForm(id=''){
  '<details class="manual-bill-optional"><summary>Observaciones (opcional)</summary>'+
    '<div class="manual-bill-optional-body"><label for="mbNotes">Observaciones</label>'+
    '<textarea id="mbNotes" rows="2"></textarea></div></details>'+
- '<div class="manual-bill-savebar"><button id="mbSave" class="primary" type="button" onclick="saveManualBill()">Guardar boleta manual</button></div>'+
+ '<div class="manual-bill-savebar"><button id="mbSave" class="primary" type="button" onclick="saveManualBill()">Guardar boleta</button></div>'+
  '</div></details>'+
  '</div>');
 
