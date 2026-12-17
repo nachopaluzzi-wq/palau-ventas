@@ -440,6 +440,14 @@ body #app :is(#closes,#recent) [data-sa-cash-sign="neutral"] {color:#485a78!impo
 .pos-owner-dialog{width:min(94vw,740px);max-width:94vw;max-height:85dvh;padding:16px;border:0;border-radius:12px}
 .pos-owner-dialog input{width:100%;max-width:100%}
 .pos-live-card{overflow-wrap:anywhere}
+.pos-owner-dialog{width:min(96vw,1160px);max-width:96vw;box-sizing:border-box}
+.pos-live-map-scroll{overflow:auto}.pos-live-map{position:relative;min-width:700px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:8px}
+.pos-live-map .pos-live-tile{position:absolute;box-sizing:border-box;padding:3px}
+.pos-live-tile{min-width:0;border:1px solid;border-radius:6px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;line-height:1.04;font-size:clamp(.69rem,1.35vw,.94rem);white-space:normal;overflow-wrap:anywhere}
+.pos-live-tile small{display:block;margin-top:.2rem}.pos-live-channel{display:grid;gap:.4rem;grid-template-columns:repeat(auto-fit,minmax(100px,1fr))}
+.pos-live-channel .pos-live-tile{min-height:3.2rem;padding:.4rem}
+.pos-live-free{background:#dbeafe;color:#1e3a8a}.pos-live-ready{background:#dcfce7;color:#14532d}.pos-live-open{background:#fef9c3;color:#713f12}.pos-live-pending{background:#fee2e2;color:#7f1d1d}.pos-live-unknown{background:#f8fafc;color:#475569}
+.pos-live-event-group h3{margin:.85rem 0 .35rem}.pos-live-event-group .pos-live-alert{color:#9a3412}
 </style>
 </head>
 <body>
@@ -848,57 +856,101 @@ body #app :is(#closes,#recent) [data-sa-cash-sign="neutral"] {color:#485a78!impo
 <script id="sa-pos-owner-mount">
 if(new URLSearchParams(location.search).get('pos-owner')==='1') addEventListener('DOMContentLoaded',()=>{
 /* Pantalla de solo lectura; el servidor vuelve a validar ADMIN en cada GET. */
-function spanPOSLive(root, load, options={}) {
-  let last=null, pending=false, timer=null, generation=0, tab='open', only=false;
-  const tFormat=new Intl.DateTimeFormat('es-AR',{timeZone:'America/Argentina/Buenos_Aires',dateStyle:'short',timeStyle:'short'});
-  const formatMoney=new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS',maximumFractionDigits:2});
+function spanPOSLive(root, load) {
+  let last=null,pending=false,timer=null,generation=0,tab='open';
+  const clock=new Intl.DateTimeFormat('es-AR',{timeZone:'America/Argentina/Buenos_Aires',dateStyle:'short',timeStyle:'medium'});
+  const qty=new Intl.NumberFormat('es-AR',{maximumFractionDigits:4});
   const labels={DELETE_ITEM:'Ítem quitado',VOID_ITEM:'Ítem anulado',ANULAR_MESA:'Mesa anulada',VOID_ORDER:'Mesa anulada',ADMIN_HISTORY_VOID:'Anulada después del cobro',POST_CLOSE_VOID_ORDER:'Anulada después del cobro',ADMIN_DELETE_TABLE:'Mesa quitada del plano',ADMIN_TOGGLE_TABLE:'Mesa ocultada'};
-  const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
-  const fmt=(at)=>at?tFormat.format(new Date(at*1000)):'';
-  const amt=(amount)=>amount==null?'':formatMoney.format(amount/100);
+  const el=(tag,txt,cls)=>{const n=document.createElement(tag);if(txt!=null)n.textContent=txt;if(cls)n.className=cls;return n;};
+  const fmt=at=>Number.isFinite(at)&&at>0&&at<8640000000000?clock.format(new Date(at*1000)):'';
+  const ageText=n=>Math.floor(n/60)+' min '+(n%60)+' s';
+  const isItem=r=>r.kind==='DELETE_ITEM'||r.kind==='VOID_ITEM';
+  const group=r=>!isItem(r)?3:!Number.isInteger(r.age)||r.age<0?2:r.age>600?0:1;
+  const state=(row,d)=>!row?last?.live&&d&&!d.open_truncated?['Libre','free']:['Sin dato actual','unknown']:row.state==='READY'?['Listo','ready']:row.state==='PENDING'?['Pendiente de cocina','pending']:['Abierta','open'];
+  function tile(label,row,d){
+    const [caption,style]=state(row,d),node=el('article',null,'pos-live-tile pos-live-'+style);
+    node.append(el('strong',label),el('small',caption));return node;
+  }
+  function floor(d){
+    const wrap=el('div'), rows=Array.isArray(d?.open)?d.open:[], byName=new Map();
+    for(const row of rows)if(!byName.has(row.table))byName.set(row.table,row);
+    const raw=Array.isArray(last?.floor_layout)?last.floor_layout:[];
+    const layout=raw.slice(0,100).filter(x=>Array.isArray(x)&&typeof x[0]==='string');
+    const isChannel=x=>x[5]===1||x[5]===true;
+    const placed=layout.filter(x=>!isChannel(x)&&x.slice(1,5).length===4&&x.slice(1,5).every(v=>Number.isFinite(v)&&Math.abs(v)<=10000)&&x[3]>0&&x[4]>0);
+    const done=new Set();
+    const fromLayout=x=>{done.add(x[0]);return tile(x[0],byName.get(x[0]),d);};
+    const channels=layout.filter(x=>isChannel(x)&&((x[3]>0&&x[4]>0)||x[0]==='MEFA / Rafa'||byName.has(x[0])));
+    if(channels.length){
+      wrap.append(el('h3','Canales'));
+      const area=el('div',null,'pos-live-channel');for(const x of channels)area.append(fromLayout(x));wrap.append(area);
+    }
+    if(placed.length){
+      wrap.append(el('h3','Salón'));
+      const scroller=el('div',null,'pos-live-map-scroll');scroller.tabIndex=0;scroller.setAttribute('aria-label','Plano del salón');
+      const map=el('div',null,'pos-live-map');
+      const left=Math.min(...placed.map(x=>x[1]))-5,top=Math.min(...placed.map(x=>x[2]))-5;
+      const width=Math.max(...placed.map(x=>x[1]+x[3]))-left+5,height=Math.max(...placed.map(x=>x[2]+x[4]))-top+5;
+      map.style.aspectRatio=width+' / '+height;
+      for(const x of placed){const n=fromLayout(x);n.style.left=(100*(x[1]-left)/width)+'%';n.style.top=(100*(x[2]-top)/height)+'%';n.style.width=(100*x[3]/width)+'%';n.style.height=(100*x[4]/height)+'%';map.append(n);}
+      scroller.append(map);wrap.append(scroller);
+    }
+    const other=rows.filter(r=>!done.has(r.table));
+    if(other.length){wrap.append(el('h3',placed.length?'Otras mesas abiertas':'Mesas abiertas'));const area=el('div',null,'pos-live-channel');for(const r of other)area.append(tile(r.table||'Mesa sin identificar',r,d));wrap.append(area);}
+    if(!placed.length&&!other.length)wrap.append(el('p',d?'No hay mesas abiertas en el último registro.':'Sin registro de mesas disponible.'));
+    if(d?.open_truncated)wrap.append(el('p','Vista parcial: hasta 80 mesas abiertas.'));
+    return wrap;
+  }
+  function eventCard(row,index){
+    const n=el('article',null,'pos-live-card');
+    n.append(el('strong',row.table||'Mesa sin identificar'),el('div',labels[row.kind]||'Movimiento de auditoría'));
+    if(isItem(row)){
+      n.append(el('div',(row.item||'Producto no registrado')+' · Cantidad: '+(Number.isFinite(row.qty)?qty.format(row.qty):'no registrada')));
+      const mode={DEC_QTY:'Redujo la cantidad',VOID_LINE:'Quitó la línea completa'}[row.mode]||'Forma de quita no registrada';
+      n.append(el('small',mode+(row.source==='MOBILE_DRAFT'?' · Mozo móvil, antes de guardar':'')));
+    }
+    const time=fmt(row.at),loaded=fmt(row.loaded_at);
+    n.append(el('small',(time?time+' · ':'')+'Usuario: '+(row.user||'no registrado')));
+    if(loaded)n.append(el('small','Cargado: '+loaded));
+    if(index<=1)n.append(el('small','Tiempo desde la carga: '+ageText(row.age),index===0?'pos-live-alert':null));
+    const flags=Array.isArray(row.flags)?row.flags:[];
+    const markers=[flags.includes('SENT')?'Ya enviado':'',flags.includes('PAID_VOID')?'Después del cobro':''].filter(Boolean);
+    if(markers.length)n.append(el('small',markers.join(' · '),'pos-live-alert'));
+    n.append(el('small','Motivo: '+(row.reason||'no registrado')+(Number.isSafeInteger(row.id)?' · Registro POS #'+row.id:'')));
+    return n;
+  }
+  function events(d){
+    const wrap=el('div'),rows=Array.isArray(d?.events)?d.events:[],groups=[[],[],[],[]];
+    for(const r of rows)groups[group(r)].push(r);
+    const titles=['Bajas después de 10 minutos','Bajas hasta 10 minutos','Bajas sin tiempo registrado','Otras anulaciones'];
+    for(const [i,list] of groups.entries()){
+      const section=el('section',null,'pos-live-event-group');
+      section.append(el('h3',titles[i]+' ('+list.length+')'));
+      const cards=el('div',null,'pos-live-cards');
+      if(!list.length)cards.append(el('small',d?'Sin movimientos en este grupo.':'Sin datos disponibles.'));
+      for(const row of list)cards.append(eventCard(row,i));
+      section.append(cards);wrap.append(section);
+    }
+    if(d?.events_truncated)wrap.append(el('p','Vista parcial: últimos 35 movimientos del día.'));
+    return wrap;
+  }
   function render(message){
     const d=last?.snapshot;
     const tools=el('div',null,'pos-live-actions');
     for(const [key,label] of [['open','Mesas'],['events','Anulaciones']]){
-      const b=el('button',label); b.type='button'; b.setAttribute('aria-pressed',String(key===tab));b.onclick=()=>{tab=key;render(message)}; tools.append(b);
+      const b=el('button',label);b.type='button';b.setAttribute('aria-pressed',String(key===tab));b.onclick=()=>{tab=key;render(message);};tools.append(b);
     }
-    if(tab==='events'){
-      const b=el('button',only?'Ver todas':'Solo alertas'); b.type='button';b.onclick=()=>{only=!only;render(message);};tools.append(b);
-    }
-    const status=el('p',message||(d?(last.live?'En vivo · '+fmt(d.captured):'Sin sincronización reciente · Último dato: '+fmt(d.captured)):'Esperando datos de PC1.'),'pos-live-status');status.setAttribute('role','status');
-    let rows=d?.[tab]||[];
-    if(tab==='events'&&only)rows=rows.filter(x=>x.flags?.length);
-    const cards=el('div',null,'pos-live-cards');
-    for(const row of rows){
-      const line=el('article',null,'pos-live-card');
-      line.append(el('strong',tab==='closes'?'Caja: '+(row.box||'Sin identificar'):row.table||'Mesa sin identificar'));
-      if(tab==='events')line.append(el('div',[labels[row.kind],row.reason].filter(Boolean).join(' · ')));
-      if(tab==='closes'){
-        const result=!row.confirmed?'Arqueo sin confirmar':row.possible_duplicate?'Posible arqueo repetido':row.amount==null?'Diferencia sin dato':
-          row.amount<0?'Faltante '+amt(-row.amount):row.amount>0?'Sobrante '+amt(row.amount):'Sin diferencia';
-        line.append(el('div',result,row.confirmed&&row.amount<0?'pos-live-alert':null));
-        line.append(el('small',[row.kind==='FINAL'?'Final':'Parcial',row.closer?'Cerró: '+row.closer:''].filter(Boolean).join(' · ')));
-      }
-      if(tab==='paid')line.append(el('div',amt(row.amount)));
-      if(tab==='open'&&row.state)line.append(el('div',row.state==='READY'?'Listo':'En preparación'));
-      line.append(el('small',[fmt(row.at),row.user,row.age!=null?Math.floor(row.age/60)+' min desde la carga':''].filter(Boolean).join(' · ')));
-      if(row.flags?.length)line.append(el('small',row.flags.map(f=>({LATE_ITEM:'Quita tardía',SENT:'Ya enviado',PAID_VOID:'Después del cobro'}[f])).filter(Boolean).join(' · '),'pos-live-alert'));
-      cards.append(line);
-    }
-    if(!rows.length&&d)cards.append(el('p','No hay movimientos para mostrar.'));
-    if(d?.events_truncated&&tab==='events')cards.append(el('p','Se muestran los últimos 35 movimientos del día.'));
-    if(d?.open_truncated&&tab==='open')cards.append(el('p','Se muestran las primeras 80 mesas.'));
-    root.replaceChildren(status,tools,cards);
+    const status=el('p',message||(d?(last.live?'En vivo · '+fmt(d.captured):'Sin sincronización reciente · Último dato: '+fmt(d.captured)):'Esperando datos del bar.'),'pos-live-status');status.setAttribute('role','status');
+    root.replaceChildren(status,tools,tab==='open'?floor(d):events(d));
   }
   async function refresh(){
     if(pending||root.closest('section')?.classList.contains('hide')||document.hidden)return;
-    pending=true;
-    const request=++generation;
+    pending=true;const request=++generation;
     try{const next=await load();if(request!==generation)return;last=next;render();}
     catch(e){
       if(request!==generation)return;
       if(e?.status===401){last=null;render('Vista disponible solo para el titular.');}
-      else{const recent=last?.snapshot;render(recent?'Sin conexión · Último dato: '+fmt(recent.captured):'No hay conexión con la vista del POS.');}
+      else{const recent=last?.snapshot;if(last)last={...last,live:false};render(recent?'Sin conexión · Último dato: '+fmt(recent.captured):'No hay conexión con la vista del POS.');}
     }finally{if(request===generation)pending=false;}
   }
   return {start(){if(timer===null){refresh();timer=setInterval(refresh,20000);}},stop(){if(timer!==null)clearInterval(timer);timer=null;generation++;pending=false;last=null;root.replaceChildren();},refresh};
