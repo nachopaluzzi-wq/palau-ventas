@@ -3955,7 +3955,7 @@ function payrollCard(w,e,readOnly=false){
   '<div class="payroll-cycle-main"><div class="payroll-cycle-name">'+esc(e.name)+
   '<div class="small muted">Cobro '+fmt(w.pay_date)+'</div></div>'+
   '<div class="payroll-cycle-amount">'+money(w.net_total)+'</div></div>'+
-  '<div class="small muted" style="margin-top:5px">Hora '+money(w.hourly_rate)+' · '+Number(w.regular_hours||0).toLocaleString('es-AR',{maximumFractionDigits:2})+' h habituales</div>'+
+  '<div class="small muted" style="margin-top:5px">Hora '+money(w.hourly_rate)+' · '+minsText(Number(w.regular_hours||0)*60)+' habituales</div>'+
   '<div class="payroll-cycle-foot" style="margin:7px 0 9px">'+
   (Number(w.overtime_minutes)>0?'<span>Extras '+minsText(w.overtime_minutes)+'</span>':'')+
   (debt>0?'<span>Deuda de adelantos '+money(debt)+'</span>':'')+
@@ -4147,7 +4147,7 @@ function staffPayBreakdown(w,e){
   (st?'<div style="margin-bottom:6px">'+payrollStatusBadge(st)+'</div>':'')+
   '<div class="small muted" style="margin-bottom:7px">Semana '+(w?fmt(w.pay_date):'habitual')+'</div>'+
   (st?'<div class="small" style="color:'+st.text+';margin:0 0 8px;font-weight:650">'+esc(st.detail)+'</div>':'')+
-  '<div class="row between" style="margin:5px 0"><span>Base · '+regularHours.toLocaleString('es-AR',{maximumFractionDigits:2})+' h × '+money(hourly)+'/h</span><b>'+money(base)+'</b></div>'+
+  '<div class="row between" style="margin:5px 0"><span>Base · '+minsText(regularHours*60)+' × '+money(hourly)+'/h</span><b>'+money(base)+'</b></div>'+
   '<div class="row between" style="margin:5px 0"><span>Extras · '+minsText(extraMinutes)+'</span><b>+'+money(extra)+'</b></div>'+
   (discounts?'<div class="row between"><span>'+(w?.notes&&/Pago parcial ya entregado/i.test(w.notes)?'Pago parcial ya entregado':'Otros descuentos')+'</span><b>−'+money(discounts)+'</b></div>':'')+
   (advance?'<div class="row between"><span>Adelanto descontado</span><b>−'+money(advance)+'</b></div>':'')+
@@ -4165,7 +4165,7 @@ function staffCard(e){
   '<div style="display:flex;gap:10px;align-items:start;justify-content:space-between">'+
    '<div><b style="font-size:16px">'+esc(e.name)+'</b><div class="small muted">'+(employeeHasPin(e.id)?'PIN de fichaje activo':'PIN sin activar')+' · Pago '+payRuleLabel(e.pay_schedule)+'</div></div>'+
    '<div style="text-align:right"><div class="small muted">Deuda adelantos</div><b>'+money(debt)+'</b></div></div>'+
-  '<div style="font-size:13px;margin:8px 0"><b>Horas habituales: '+Number(e.weekly_regular_hours||0).toLocaleString('es-AR',{maximumFractionDigits:2})+' h/semana</b> · '+money(e.hourly_rate)+' por hora</div>'+
+  '<div style="font-size:13px;margin:8px 0"><b>Horas habituales: '+minsText(Number(e.weekly_regular_hours||0)*60)+' por semana</b> · '+money(e.hourly_rate)+' por hora</div>'+
   staffPayBreakdown(w,e)+
   '<details style="margin:10px 0"><summary style="cursor:pointer;font-weight:650;min-height:35px">Ver horarios por día</summary>'+
   '<div style="padding:8px 2px;font-size:13px">'+staffDailySchedule(e.id)+'</div>'+
@@ -4330,7 +4330,7 @@ function payrollBatchPreview(){
      '<label style="display:flex;align-items:center;gap:10px;font-size:15px;color:inherit">'+
       '<input type="checkbox" class="batchStaffChoice" data-id="'+esc(w.id)+'" style="width:22px;min-width:22px;height:22px" onchange="payrollBatchCalc()" '+(flag?'disabled':'')+'>'+
       '<span><b>'+esc(e.name)+'</b><div class="small muted">'+money(w.net_total)+' · '+minsText(w.overtime_minutes)+' extras</div></span></label>'+
-     '<div class="small muted" style="margin:7px 0">Hora '+money(w.hourly_rate)+' · '+Number(w.regular_hours||0).toLocaleString('es-AR',{maximumFractionDigits:2})+' h habituales</div>'+
+     '<div class="small muted" style="margin:7px 0">Hora '+money(w.hourly_rate)+' · '+minsText(Number(w.regular_hours||0)*60)+' habituales</div>'+
      '<div class="row" style="gap:8px;margin:6px 0"><button type="button" data-id="'+esc(w.id)+'" onclick="payrollDetail(this.dataset.id)">Editar extras</button>'+
       '<button type="button" data-id="'+esc(e.id)+'" onclick="quickHourlyRateForm(this.dataset.id)">Editar valor hora</button></div>'+
      (flag?'<div class="small bad">Tiene ajustes pendientes de revisión. Liquidalo individualmente.</div>':'')+
@@ -4409,7 +4409,7 @@ function payTwoWeeksPreview(id){
  '<div class="calc"><div>'+fmt(first.period_start)+' – '+fmt(first.period_end)+': <b>'+money(first.net_total)+'</b> · '+minsText(first.overtime_minutes)+' extras</div>'+
  '<div>'+fmt(second.period_start)+' – '+fmt(second.period_end)+': <b>'+money(second.net_total)+'</b> · '+minsText(second.overtime_minutes)+' extras</div>'+
  '<hr><b>Total: '+money(Number(first.net_total||0)+Number(second.net_total||0))+'</b></div>'+
- '<div class="small muted" style="margin:10px 0">Valor hora '+money(first.hourly_rate)+' · '+Number(first.regular_hours||0).toLocaleString('es-AR',{maximumFractionDigits:2})+' h habituales semanales</div>'+
+ '<div class="small muted" style="margin:10px 0">Valor hora '+money(first.hourly_rate)+' · '+minsText(Number(first.regular_hours||0)*60)+' habituales semanales</div>'+
  '<button type="button" style="width:100%;min-height:43px;margin-bottom:7px" data-id="'+esc(first.id)+'" onclick="payrollDetail(this.dataset.id)">Editar extras · primera semana</button>'+
  '<button type="button" style="width:100%;min-height:43px;margin-bottom:10px" data-id="'+esc(second.id)+'" onclick="payrollDetail(this.dataset.id)">Editar extras · segunda semana</button>'+
  '<div class="small warn">La segunda semana se registra como pago anticipado según su cálculo actual. Ambos períodos quedarán cerrados, sin posibilidad de edición. Revisá los importes y las extras.</div>'+
@@ -4817,7 +4817,7 @@ function payrollDetail(id){
  const breakdown='<details style="margin-top:18px;border-top:1px solid #d8e1ec;padding-top:10px">'+
   '<summary style="cursor:pointer;min-height:38px;font-weight:650">Ver desglose, observaciones y fichajes</summary>'+
   '<div class="profile-grid" style="margin-top:10px">'+
-  '<div><span class="small muted">Horas habituales</span><b>'+Number(w.regular_hours||0).toLocaleString('es-AR')+' h</b></div>'+
+  '<div><span class="small muted">Horas habituales</span><b>'+minsText(Number(w.regular_hours||0)*60)+'</b></div>'+
   '<div><span class="small muted">Horas extra</span><b>'+minsText(w.overtime_minutes)+'</b></div>'+
   '<div><span class="small muted">Base</span><b>'+money(w.base_amount)+'</b></div>'+
   '<div><span class="small muted">Extras $</span><b>'+money(w.overtime_amount)+'</b></div></div>'+
@@ -4829,7 +4829,7 @@ function payrollDetail(id){
   '</details>';
  M('<div style="padding:2px 0"><h3 style="margin:0 40px 3px 0">'+name+' · '+fmt(w.pay_date)+'</h3>'+
   '<div class="small muted" style="margin-bottom:11px">Semana '+fmt(w.period_start)+' al '+fmt(w.period_end)+'</div>'+
-  '<div style="font-weight:750;font-size:14px;margin:7px 0">Valor hora: '+money(hourlyRate)+' · Horas habituales: '+Number(w.regular_hours||0).toLocaleString('es-AR',{maximumFractionDigits:2})+' h</div>'+
+  '<div style="font-weight:750;font-size:14px;margin:7px 0">Valor hora: '+money(hourlyRate)+' · Horas habituales: '+minsText(Number(w.regular_hours||0)*60)+'</div>'+
   (e?.active&&w.status!=='PAID'?'<button type="button" data-id="'+esc(e.id)+'" style="min-height:39px;margin-bottom:7px" onclick="quickHourlyRateForm(this.dataset.id)">Editar valor hora</button>':'')+
   '<div class="small muted" style="margin:3px 0 8px">Base '+money(w.base_amount)+' + extras '+money(w.overtime_amount)+
   (Number(w.other_discounts||0)>0?' − '+((w.notes&&/Pago parcial ya entregado/i.test(w.notes))?'pago parcial entregado':'otros')+' '+money(w.other_discounts):'')+'</div>'+
@@ -8253,7 +8253,7 @@ function spanishMonthStep(delta){
     var today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
     var e=emp(w.employee_id),es=entries(w),parts=reviewBreakdown(w,es,today),inc=parts.inc,missing=parts.missing;
     var readOnly=String(w.status||'')==='PAID'||legacy(w);
-    var h='<div class="v5-modal" id="auditV5Overlay"><div class="v5-sheet"><div class="v5-sheet-head"><div><h2>'+esc(e.name||'Empleado')+'</h2><p>'+fmt(w.period_start)+' al '+fmt(w.period_end)+' · '+esc(w.status||'OPEN')+'</p></div><button type="button" class="v5-close" id="v5Close" aria-label="Cerrar detalle">×</button></div><div class="v5-detail-stats"><div class="v5-detail-stat"><small>Trabajado</small><b>'+Math.round(Number(w.worked_minutes||0)/60*10)/10+' h</b></div><div class="v5-detail-stat"><small>Ausencia</small><b>'+Math.round(Number(w.absence_minutes||0)/60*10)/10+' h</b></div><div class="v5-detail-stat"><small>Extra</small><b>'+Math.round(Number(w.extra_minutes||0)/60*10)/10+' h</b></div></div>'+(readOnly?'<div class="v5-empty">Período de solo lectura.</div>':'<div class="v5-rule">Extras por jornada: 0–14 = 0 · 15–44 = 30 · 45–74 = 60 minutos.</div><div class="v5-sheet-actions"><button class="v5-btn primary" data-v5-action="add">Cargar fichaje</button><button class="v5-btn" data-v5-action="absent">Marcar ausencia</button><button class="v5-btn" data-v5-action="extra">Día extra</button></div><div>');
+    var h='<div class="v5-modal" id="auditV5Overlay"><div class="v5-sheet"><div class="v5-sheet-head"><div><h2>'+esc(e.name||'Empleado')+'</h2><p>'+fmt(w.period_start)+' al '+fmt(w.period_end)+' · '+esc(w.status||'OPEN')+'</p></div><button type="button" class="v5-close" id="v5Close" aria-label="Cerrar detalle">×</button></div><div class="v5-detail-stats"><div class="v5-detail-stat"><small>Registradas</small><b>'+minsText(w.worked_minutes)+'</b></div><div class="v5-detail-stat"><small>Ausencia</small><b>'+minsText(w.absence_minutes)+'</b></div><div class="v5-detail-stat"><small>Extra</small><b>'+minsText(w.extra_minutes)+'</b></div></div>'+(readOnly?'<div class="v5-empty">Período de solo lectura.</div>':'<div class="v5-rule">Extras por jornada: 0–14 = 0 · 15–44 = 30 · 45–74 = 60 minutos.</div><div class="v5-sheet-actions"><button class="v5-btn primary" data-v5-action="add">Cargar fichaje</button><button class="v5-btn" data-v5-action="absent">Marcar ausencia</button><button class="v5-btn" data-v5-action="extra">Día extra</button></div><div>');
     if(!readOnly){inc.forEach(function(t){h+='<div class="v5-incident"><div><b>'+fmt(t.work_date)+'</b><small>'+esc((t.anomaly_detail&&t.anomaly_detail.message)||t.notes||t.anomaly_code||'Fichaje para revisar')+'</small></div><div class="v5-incident-actions"><button class="v5-btn" data-v5-action="absent" data-date="'+esc(t.work_date)+'">Ausencia</button><button class="v5-btn" data-v5-action="add" data-date="'+esc(t.work_date)+'">Corregir</button><button class="v5-btn" data-v5-action="clear" data-date="'+esc(t.work_date)+'">Quitar</button></div></div>'});missing.forEach(function(ds){h+='<div class="v5-incident"><div><b>'+fmt(ds)+'</b><small>Día programado sin fichaje</small></div><div class="v5-incident-actions"><button class="v5-btn" data-v5-action="absent" data-date="'+ds+'">Ausencia</button><button class="v5-btn" data-v5-action="add" data-date="'+ds+'">Cargar</button></div></div>'});if(!inc.length&&!missing.length)h+='<div class="v5-empty">No hay incidencias individuales.</div>';h+='</div>'}
     h+='</div></div>';document.body.insertAdjacentHTML('beforeend',h);var wrap=document.getElementById('auditV5Overlay');document.getElementById('v5Close').onclick=close;wrap.addEventListener('click',function(ev){var b=ev.target.closest('[data-v5-action]');if(!b)return;var a=b.dataset.v5Action,d=b.dataset.date||'';if(a==='add')auditV5Add(w.employee_id,d);else if(a==='absent')auditV5Override(w.employee_id,'ABSENT',d);else if(a==='extra')auditV5Override(w.employee_id,'EXTRA_DAY',d);else if(a==='clear')auditV5Override(w.employee_id,'CLEAR',d)});
   }
@@ -8277,7 +8277,7 @@ function spanishMonthStep(delta){
   function webMarkup(shown,blockedRows,pending,reviewCount){
     var h='<div class="audit-payroll-v5"><header class="v5-head"><div><div class="v5-eyebrow">PERSONAL · ADMINISTRACIÓN</div><h1 class="v5-title">Liquidaciones</h1><p class="v5-sub">Control semanal de pagos, incidencias y horas.</p></div><div class="v5-actions"><button class="v5-btn primary" id="v5Review">Revisar incidencias'+(blockedRows.length?' · '+blockedRows.length:'')+'</button><button class="v5-btn" id="v5History">Historial</button></div></header><div class="v5-summary"><div class="v5-stat"><b>'+pending+'</b><span>Períodos pendientes</span></div><div class="v5-stat"><b>'+blockedRows.length+'</b><span>Bloqueadas</span></div><div class="v5-stat"><b>'+reviewCount+'</b><span>Fichajes en revisión</span></div><div class="v5-stat"><b>'+shown.length+'</b><span>Mostradas</span></div></div><div class="v5-section-head"><h2>'+ (window.auditV5History===true?'Todos los períodos':'Períodos pendientes') +'</h2><span>'+shown.length+' períodos</span></div><div class="v5-web-table"><div class="v5-web-head"><div>Empleado</div><div>Período</div><div>Trabajado</div><div>Ausencia</div><div>Extra</div><div>Estado</div><div></div></div>';
     if(!shown.length)h+='<div class="v5-empty">No hay períodos para mostrar.</div>';
-    h+=payrollShiftMarkup(shown,function(w){var e=emp(w.employee_id),paid=String(w.status||'')==='PAID',isBlocked=blocked(w),isLegacy=legacy(w),label=paid?'PAGADO':isLegacy?'SOLO LECTURA':noSchedule(w)?'AGENDA PENDIENTE':isBlocked?'REVISAR':'LISTO';return '<div class="v5-web-row '+(isBlocked?'blocked':'')+'"><div><strong>'+esc(e.name||'Empleado')+'</strong><small>'+esc(w.status||'OPEN')+'</small></div><div>'+fmt(w.period_start)+' al '+fmt(w.period_end)+'</div><div class="v5-web-metric"><b>'+Math.round(Number(w.worked_minutes||0)/60*10)/10+' h</b></div><div class="v5-web-metric"><b>'+Math.round(Number(w.absence_minutes||0)/60*10)/10+' h</b></div><div class="v5-web-metric"><b>'+Math.round(Number(w.overtime_minutes??w.extra_minutes??0)/60*10)/10+' h</b></div><div><span class="v5-badge '+(paid?'muted':isBlocked?'warn':'ok')+'">'+label+'</span></div><div class="v5-web-action"><button class="v5-btn '+(isBlocked||paid||isLegacy?'':'primary')+'" data-v5-open="'+esc(w.id)+'">'+(paid||isLegacy?'Ver':isBlocked?'Resolver':'Liquidar')+'</button></div></div>'});return h+'</div></div>';
+    h+=payrollShiftMarkup(shown,function(w){var e=emp(w.employee_id),paid=String(w.status||'')==='PAID',isBlocked=blocked(w),isLegacy=legacy(w),label=paid?'PAGADO':isLegacy?'SOLO LECTURA':noSchedule(w)?'AGENDA PENDIENTE':isBlocked?'REVISAR':'LISTO';return '<div class="v5-web-row '+(isBlocked?'blocked':'')+'"><div><strong>'+esc(e.name||'Empleado')+'</strong><small>'+esc(w.status||'OPEN')+'</small></div><div>'+fmt(w.period_start)+' al '+fmt(w.period_end)+'</div><div class="v5-web-metric"><b>'+minsText(w.worked_minutes)+'</b></div><div class="v5-web-metric"><b>'+minsText(w.absence_minutes)+'</b></div><div class="v5-web-metric"><b>'+Math.round(Number(w.overtime_minutes??w.extra_minutes??0)/60*10)/10+' h</b></div><div><span class="v5-badge '+(paid?'muted':isBlocked?'warn':'ok')+'">'+label+'</span></div><div class="v5-web-action"><button class="v5-btn '+(isBlocked||paid||isLegacy?'':'primary')+'" data-v5-open="'+esc(w.id)+'">'+(paid||isLegacy?'Ver':isBlocked?'Resolver':'Liquidar')+'</button></div></div>'});return h+'</div></div>';
   }
   function bind(blockedRows){
     payTable.querySelectorAll('[data-v5-open]').forEach(function(b){b.onclick=function(){var id=b.dataset.v5Open,w=(typeof weeklyPayrolls!=='undefined'&&weeklyPayrolls||[]).find(function(x){return String(x.id)===String(id)});if(w&&(String(w.status||'')==='PAID'||!blocked(w))&&typeof payrollDetail==='function')payrollDetail(id);else openReview(id)}});

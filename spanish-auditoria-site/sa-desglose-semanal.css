@@ -1,5 +1,6 @@
 #sa-week-dialog{border:1px solid #d4ddd9;border-radius:17px;padding:0;width:min(520px,calc(100vw - 20px));max-height:calc(100dvh - 22px);max-width:none;background:#fffdf9;color:#172b25;box-sizing:border-box;overflow:auto}
-#sa-week-dialog::backdrop{background:rgba(15,28,24,.47)}
+#sa-week-dialog::backdrop{background:#142541}
+#modal .sa-week-payment-overlay,body.audit-ui-v5 #auditV5Overlay{background:#142541}
 #sa-week-dialog>header{position:sticky;top:0;z-index:1;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 13px;background:#fffdf9;border-bottom:1px solid #e1e7e2}
 #sa-week-dialog>header h2{margin:0;font-size:21px;line-height:1.15}
 #sa-week-dialog>header p{margin:3px 0 0;font-size:13px;color:#465c54}
@@ -30,3 +31,9 @@
 #payTable .sa-week-open{white-space:nowrap}
 #sa-quick-attendance .sa-quick-card.sa-week-red,#sa-quick-attendance .sa-quick-card.sa-week-yellow{border-inline-start:4px solid var(--tone);background:var(--pale)}
 #sa-quick-attendance .sa-quick-week{margin-inline:auto}
+
+.sa-week-pay{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 8px;padding:10px;border:1px solid #c9dddb;border-radius:10px;background:#edf7f5}
+.sa-week-pay>div{min-width:0}
+.sa-week-pay span,.sa-week-pay strong,.sa-week-pay small{display:block}
+.sa-week-pay span,.sa-week-pay small{font-size:12px;color:#38534d}
+.sa-week-pay strong{font-size:clamp(17px,4.8vw,23px);line-height:1.25;color:#1e4e42;overflow-wrap:anywhere}

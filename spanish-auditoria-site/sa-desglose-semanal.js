@@ -165,13 +165,16 @@
     const liquidated=Number.isFinite(rate)&&rate>0&&w.base_amount!=null?Math.round(Number(w.base_amount)*60/rate):null;
     const known=q.known&&!q.noPin;
     const suggested=w.status==='PAID'?0:Math.max(0,mins(w.extra_minutes)-pay);
-    const summaryTiles=[['Habituales',hrs(q.regular),rate>0?amount(rate)+'/h':''],['Registradas',known?hrs(q.actual):'—',''],['Extras confirmadas',extraMin(pay),suggested?extraMin(suggested)+' para revisar':'']];
-    return '<div class="sa-week-totals sa-week-compare">'+
+    const net=w.net_total==null?null:Number(w.net_total);
+    const showBase=liquidated!=null&&Number.isFinite(net);
+    const payLabel=w.status==='PAID'?'Total pagado':readyPreview(w)&&!Number(w.unresolved_count)||w.status==='DUE'?'Total a liquidar':'Total estimado';
+    const summaryTiles=[['Horas registradas',known?hrs(q.actual):'—',''],['Horas adelantadas',hrs(q.advanced),'Horario habitual'],['Extras confirmadas',extraMin(pay),suggested?extraMin(suggested)+' para revisar':'']];
+    const payBanner=showBase?'<div class="sa-week-pay"><div><span>'+payLabel+'</span><strong>'+amount(net)+'</strong></div><div><span>Horas de base para el pago</span><strong>'+hrs(liquidated)+'</strong><small>'+(rate>0?amount(rate)+' por hora':'')+(q.regular!==liquidated?' · Habitual: '+hrs(q.regular):'')+'</small></div></div>':'';
+    return payBanner+'<div class="sa-week-totals sa-week-compare">'+
       summaryTiles.map(([l,v,p])=>'<div><span>'+l+'</span><strong>'+v+'</strong>'+(p?'<small>'+escape(p)+'</small>':'')+'</div>').join('')+
       '</div><div class="sa-week-caption"><b class="sa-week-'+q.tone+'">'+q.label+'</b>'+
       (readyPreview(w)&&w.status!=='PAID'&&!Number(w.unresolved_count)?'<span>Base preparada para liquidar</span>':'')+
-      (liquidated==null?'':'<span>Base: '+hrs(liquidated)+' · '+amount(Number(w.base_amount))+'</span>')+
-      (q.advanced?'<span>Incluye '+hrs(q.advanced)+' adelantadas</span>':'')+
+      (showBase&&net!==Number(w.base_amount)?'<span>Importe base: '+amount(Number(w.base_amount))+'</span>':'')+
       (w.status==='PAID'?'<span>Extras en este cierre: '+hrs(pay)+'</span>':
        (pay?'<span>Extras incluidas: '+hrs(pay)+'</span>':'')+
        (w.overtime_source!=='MANUAL'&&Number(w.extra_minutes)>0&&pay===0?'<span>Extras sugeridas: '+hrs(w.extra_minutes)+'</span>':''))+'</div>';
@@ -179,7 +182,7 @@
   function content(w){
     const rows=models(w);
     return '<section class="sa-week-content" aria-label="Desglose semanal">'+compare(w,rows)+
-      (rows.length?'<div class="sa-week-days">'+rows.map(r=>'<div class="sa-week-row sa-week-'+r.tone+(r.prior?' sa-week-prior':'')+'"><time datetime="'+r.d+'">'+date(r.d)+'</time><div class="sa-week-when">'+escape(r.when)+(r.weekendCarry?'<small>Finde anterior · solo extra</small>':r.prior?'<small>Solo extra</small>':r.fridayAdvance&&r.tone!=='neutral'?'<small>Habitual adelantado</small>':r.label==='Cambio de turno'?'<small>Reemplaza el horario habitual</small>':r.planned&&r.when!==r.planned?'<small>Habitual '+escape(r.planned)+'</small>':'')+'</div><div class="sa-week-status"><span>'+r.label+'</span>'+(r.dayExtra?'<small>'+extraMin(r.dayExtra)+' extra registrada</small>':'')+(r.hours||r.paidExtra?'<b>'+escape(r.hours||(r.paidExtra+' extra'))+'</b>':'')+'</div>'+
+      (rows.length?'<div class="sa-week-days">'+rows.map(r=>'<div class="sa-week-row sa-week-'+r.tone+(r.prior?' sa-week-prior':'')+'"><time datetime="'+r.d+'">'+date(r.d)+'</time><div class="sa-week-when">'+escape(r.prior?'':r.when)+(r.prior?'<small>Semana anterior · solo extras</small>':r.fridayAdvance&&r.tone!=='neutral'?'<small>Habitual adelantado</small>':r.label==='Cambio de turno'?'<small>Reemplaza el horario habitual</small>':r.planned&&r.when!==r.planned?'<small>Habitual '+escape(r.planned)+'</small>':'')+'</div><div class="sa-week-status"><span>'+r.label+'</span>'+(!r.prior&&r.dayExtra?'<small>'+extraMin(r.dayExtra)+' extra registrada</small>':'')+(r.hours||r.paidExtra||r.advanceDue?'<b>'+escape(r.hours||(r.paidExtra?r.paidExtra+' extra':hrs(r.advanceDue)))+'</b>':'')+'</div>'+
        (r.editable?'<button class="sa-week-edit" type="button" data-sa-week-edit="'+escape(w.id)+'" data-sa-week-day="'+r.d+'" aria-label="Editar '+date(r.d)+'">Editar</button>':'')+'</div>').join('')+'</div>':'<p class="sa-week-empty">Sin detalle diario disponible para este período.</p>')+
        advanceDetail(w)+'<details class="sa-week-explain"><summary>Información</summary>Registradas incluye fichajes completos y correcciones. La diferencia de horas no es el total de extras. Un fichaje en franco no confirma por sí solo una jornada extra.'+(w.period_start>='2026-12-05'?' Entrada anticipada: mínimo 1 h antes. Salida: más de 15 min después. Se redondea por día.':'')+'</details></section>';
   }
@@ -236,7 +239,7 @@
       const w=ws().find(p=>p.id===id),sheet=document.querySelector('#modal .sheet');
       if(!w||!sheet||sheet.querySelector('.sa-week-content'))return result;
       const heading=sheet.querySelector('h3'),period=heading?.nextElementSibling;
-      if(period?.textContent.startsWith('Semana ')){period.textContent=range(w.period_start,w.period_end);period.insertAdjacentHTML('afterend',content(w));}
+      if(period?.textContent.startsWith('Semana ')){period.textContent=range(w.period_start,w.period_end);period.insertAdjacentHTML('afterend',content(w));sheet.parentElement?.classList.add('sa-week-payment-overlay');}
       const title=sheet.querySelector('h3');
       if(title)title.textContent=(es().find(e=>e.id===w.employee_id)?.name||'Empleado')+' · '+date(w.pay_date);
       const duplicate=[...sheet.querySelectorAll('summary')].find(n=>n.textContent==='Ver desglose, observaciones y fichajes');
