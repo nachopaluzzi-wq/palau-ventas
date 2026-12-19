@@ -3876,14 +3876,14 @@ function payrollReviewCount(w){
 }
 function relevantOpenPayroll(eid){
  const today=localISODate();
- const pending=weeklyPayrolls.filter(w=>w.employee_id===eid&&(w.status==='OPEN'||w.status==='DUE')&&
+ const pending=weeklyPayrolls.filter(w=>w.employee_id===eid&&!payrollPaymentReported(w)&&(w.status==='OPEN'||w.status==='DUE')&&
   w.pay_date>=PAYROLL_LIVE_FROM&&w.source_mode!=='LEGACY_CONFIRM')
   .sort((a,b)=>String(a.pay_date).localeCompare(String(b.pay_date)));
  return pending.find(w=>w.period_start<=today&&w.pay_date>=today)||
   pending.find(w=>w.status==='OPEN'&&w.pay_date>=today)||pending.find(w=>w.status==='DUE')||null
 }
 function relevantPayroll(eid){
- let due=weeklyPayrolls.filter(x=>x.employee_id===eid&&x.status==='DUE').sort((a,b)=>String(a.pay_date).localeCompare(String(b.pay_date)))[0];
+ let due=weeklyPayrolls.filter(x=>x.employee_id===eid&&x.status==='DUE'&&!payrollPaymentReported(x)).sort((a,b)=>String(b.pay_date).localeCompare(String(a.pay_date)))[0];
  if(due)return due;
  let open=relevantOpenPayroll(eid);if(open)return open;
  return weeklyPayrolls.filter(x=>x.employee_id===eid&&x.status==='PAID').sort((a,b)=>String(b.pay_date).localeCompare(String(a.pay_date)))[0]
@@ -3905,8 +3905,18 @@ function payrollInCycle(w,c,next=false){
 }
 /* Friday can prepare and record Saturday payroll when money was actually handed over.
    Never unlock paid, legacy or periods more than one day ahead. */
-function payrollCanLiquidate(w){
+function payrollPaymentReported(w){
+ return /^\[PAGO CONFIRMADO POR ADMINISTRACIÓN\]/.test(String(w?.notes||''));
+}
+function payrollWithoutHours(w){
  return !!w && ['OPEN','DUE'].includes(w.status) &&
+   [w.regular_hours,w.scheduled_minutes,w.worked_minutes,w.advanced_weekend_minutes,w.net_total].every(x=>!Number(x));
+}
+function payrollCurrentWeek(w,today){
+ return !!w?.period_start&&!!w?.period_end&&w.period_start<=today&&today<=w.period_end;
+}
+function payrollCanLiquidate(w){
+ return !!w && ['OPEN','DUE'].includes(w.status) && !payrollPaymentReported(w) && !payrollWithoutHours(w) &&
    w.pay_date>=PAYROLL_LIVE_FROM && w.source_mode!=='LEGACY_CONFIRM' &&
    String(w.pay_date)<=addDaysISO(localISODate(),1);
 }
@@ -4319,7 +4329,7 @@ function renderPayrollTable(){
 function payrollBatchPreview(){
  const cycle=payrollCycleInfo();
  const rows=weeklyPayrolls.filter(w=>w.status==='DUE'&&w.pay_date>=PAYROLL_LIVE_FROM&&
-  w.source_mode!=='LEGACY_CONFIRM'&&payrollInCycle(w,cycle)&&employeeById(w.employee_id)?.active)
+  payrollCanLiquidate(w)&&payrollInCycle(w,cycle)&&employeeById(w.employee_id)?.active)
   .sort((a,b)=>String(employeeById(a.employee_id)?.name).localeCompare(String(employeeById(b.employee_id)?.name),'es'));
  if(!rows.length)return A('No hay sueldos pendientes en esta semana.');
  M('<h3>Registrar varios sueldos pagados</h3>'+
@@ -4718,6 +4728,7 @@ async function decidePayrollSuggestedExtras(id, include){
 function payrollDetail(id){
  const w=weeklyPayrolls.find(x=>x.id===id);if(!w)return A('Liquidación no encontrada.');
  const e=employeeById(w.employee_id),name=esc(e?.name||'Empleado');
+ if(payrollPaymentReported(w))return M('<h3>'+name+' · Pago confirmado</h3><p>'+fmt(w.period_start)+' al '+fmt(w.period_end)+'</p><p>'+esc(String(w.notes).replace(/^\[PAGO CONFIRMADO POR ADMINISTRACIÓN\]\s*/,''))+'</p><button onclick="X()">Cerrar</button>');
  const history=w.pay_date<PAYROLL_LIVE_FROM||w.source_mode==='LEGACY_CONFIRM';
  const ready=payrollCanLiquidate(w);
  const oa=openAdvances(w.employee_id);
@@ -8194,7 +8205,7 @@ function spanishMonthStep(delta){
   var incident=function(t){return String(t.review_status||'')==='REVIEW'||!t.clock_in_at||!t.clock_out_at};
   var noSchedule=function(w){if(typeof employeeHasPin==='function'&&!employeeHasPin(w.employee_id))return false;return !(typeof schedules!=='undefined'&&(schedules||[]).some(function(s){return String(s.employee_id)===String(w.employee_id)}))};
   var legacy=function(w){return String(w.source_mode||'')==='LEGACY_CONFIRM'};
-  var blocked=function(w){return String(w.status||'')!=='PAID'&&!legacy(w)&&(Number(w.unresolved_count||0)>0||noSchedule(w))};
+  var blocked=function(w){return String(w.status||'')!=='PAID'&&!payrollPaymentReported(w)&&!legacy(w)&&(Number(w.unresolved_count||0)>0||noSchedule(w)||payrollWithoutHours(w))};
   var rows=function(){return (typeof weeklyPayrolls!=='undefined'&&weeklyPayrolls||[]).slice().sort(function(a,b){return String(b.period_start||'').localeCompare(String(a.period_start||''))||String(emp(a.employee_id).name||'').localeCompare(String(emp(b.employee_id).name||''),'es')})};
   var close=function(){var x=document.getElementById('auditV5Overlay');if(x)x.remove()};
   var toast=function(msg){if(typeof A==='function')return A(msg);alert(msg)};
@@ -8273,22 +8284,32 @@ function spanishMonthStep(delta){
     if(!shown.length)h+='<div class="v5-empty">No hay períodos para mostrar.</div>';
     return h+payrollShiftMarkup(shown,rowMobile)+'</div></div></div>';
   }
-  function rowMobile(w){var e=emp(w.employee_id),paid=String(w.status||'')==='PAID',isBlocked=blocked(w),isNo=noSchedule(w),isLegacy=legacy(w),label=paid?'PAGADO':isLegacy?'SOLO LECTURA':isNo?'AGENDA PENDIENTE':isBlocked?'REVISAR':'LISTO',meta=paid?'Período pagado':isLegacy?'Solo lectura':isNo?'Falta agenda semanal':Number(w.unresolved_count||0)+' incidencia(s)';return '<article class="v5-row '+(paid?'':isBlocked?'blocked':'ready')+'"><div class="v5-row-top"><div><div class="v5-name">'+esc(e.name||'Empleado')+'</div><div class="v5-period">'+fmt(w.period_start)+' al '+fmt(w.period_end)+'</div></div><span class="v5-badge '+(paid?'muted':isBlocked?'warn':'ok')+'">'+label+'</span></div><div class="v5-row-bottom"><span class="v5-meta">'+meta+'</span><button class="v5-btn '+(isBlocked||paid||isLegacy?'':'primary')+'" data-v5-open="'+esc(w.id)+'">'+(paid||isLegacy?'Ver':isBlocked?'Resolver':'Liquidar')+'</button></div></article>'}
+  function rowMobile(w){var e=emp(w.employee_id),paid=w.status==='PAID'||payrollPaymentReported(w),isBlocked=blocked(w),isNo=noSchedule(w)||payrollWithoutHours(w),isLegacy=legacy(w),label=paid?'PAGO CONFIRMADO':isLegacy?'SOLO LECTURA':isNo?'FALTAN HORAS':isBlocked?'REVISAR':'LISTO',meta=paid?'Período pagado':isLegacy?'Solo lectura':isNo?'Faltan fichajes u horario habitual':Number(w.unresolved_count||0)+' incidencia(s)';return '<article class="v5-row '+(paid?'':isBlocked?'blocked':'ready')+'"><div class="v5-row-top"><div><div class="v5-name">'+esc(e.name||'Empleado')+'</div><div class="v5-period">'+fmt(w.period_start)+' al '+fmt(w.period_end)+'</div></div><span class="v5-badge '+(paid?'muted':isBlocked?'warn':'ok')+'">'+label+'</span></div><div class="v5-row-bottom"><span class="v5-meta">'+meta+'</span><button class="v5-btn '+(isBlocked||paid||isLegacy?'':'primary')+'" data-v5-open="'+esc(w.id)+'">'+(paid||isLegacy?'Ver':isBlocked?'Resolver':'Liquidar')+'</button></div></article>'}
   function webMarkup(shown,blockedRows,pending,reviewCount){
-    var h='<div class="audit-payroll-v5"><header class="v5-head"><div><div class="v5-eyebrow">PERSONAL · ADMINISTRACIÓN</div><h1 class="v5-title">Liquidaciones</h1><p class="v5-sub">Control semanal de pagos, incidencias y horas.</p></div><div class="v5-actions"><button class="v5-btn primary" id="v5Review">Revisar incidencias'+(blockedRows.length?' · '+blockedRows.length:'')+'</button><button class="v5-btn" id="v5History">Historial</button></div></header><div class="v5-summary"><div class="v5-stat"><b>'+pending+'</b><span>Períodos pendientes</span></div><div class="v5-stat"><b>'+blockedRows.length+'</b><span>Bloqueadas</span></div><div class="v5-stat"><b>'+reviewCount+'</b><span>Fichajes en revisión</span></div><div class="v5-stat"><b>'+shown.length+'</b><span>Mostradas</span></div></div><div class="v5-section-head"><h2>'+ (window.auditV5History===true?'Todos los períodos':'Períodos pendientes') +'</h2><span>'+shown.length+' períodos</span></div><div class="v5-web-table"><div class="v5-web-head"><div>Empleado</div><div>Período</div><div>Trabajado</div><div>Ausencia</div><div>Extra</div><div>Estado</div><div></div></div>';
+    var h='<div class="audit-payroll-v5"><header class="v5-head"><div><div class="v5-eyebrow">PERSONAL · ADMINISTRACIÓN</div><h1 class="v5-title">Liquidaciones</h1><p class="v5-sub">Control semanal de pagos, incidencias y horas.</p></div><div class="v5-actions"><button class="v5-btn primary" id="v5Review">Revisar incidencias'+(blockedRows.length?' · '+blockedRows.length:'')+'</button><button class="v5-btn" id="v5History">Historial</button></div></header><div class="v5-summary"><div class="v5-stat"><b>'+pending+'</b><span>Períodos pendientes</span></div><div class="v5-stat"><b>'+blockedRows.length+'</b><span>Bloqueadas</span></div><div class="v5-stat"><b>'+reviewCount+'</b><span>Fichajes en revisión</span></div><div class="v5-stat"><b>'+shown.length+'</b><span>Mostradas</span></div></div><div class="v5-section-head"><h2>'+ (window.auditV5History===true?'Todos los períodos':'Períodos pendientes') +'</h2><span>'+shown.length+' períodos</span></div><div class="v5-web-table"><div class="v5-web-head"><div>Empleado</div><div>Período</div><div>Registradas</div><div>Adelantadas</div><div>Extras incluidas</div><div>Estado</div><div></div></div>';
     if(!shown.length)h+='<div class="v5-empty">No hay períodos para mostrar.</div>';
-    h+=payrollShiftMarkup(shown,function(w){var e=emp(w.employee_id),paid=String(w.status||'')==='PAID',isBlocked=blocked(w),isLegacy=legacy(w),label=paid?'PAGADO':isLegacy?'SOLO LECTURA':noSchedule(w)?'AGENDA PENDIENTE':isBlocked?'REVISAR':'LISTO';return '<div class="v5-web-row '+(isBlocked?'blocked':'')+'"><div><strong>'+esc(e.name||'Empleado')+'</strong><small>'+esc(w.status||'OPEN')+'</small></div><div>'+fmt(w.period_start)+' al '+fmt(w.period_end)+'</div><div class="v5-web-metric"><b>'+minsText(w.worked_minutes)+'</b></div><div class="v5-web-metric"><b>'+minsText(w.absence_minutes)+'</b></div><div class="v5-web-metric"><b>'+Math.round(Number(w.overtime_minutes??w.extra_minutes??0)/60*10)/10+' h</b></div><div><span class="v5-badge '+(paid?'muted':isBlocked?'warn':'ok')+'">'+label+'</span></div><div class="v5-web-action"><button class="v5-btn '+(isBlocked||paid||isLegacy?'':'primary')+'" data-v5-open="'+esc(w.id)+'">'+(paid||isLegacy?'Ver':isBlocked?'Resolver':'Liquidar')+'</button></div></div>'});return h+'</div></div>';
+    h+=payrollShiftMarkup(shown,function(w){var e=emp(w.employee_id),paid=w.status==='PAID'||payrollPaymentReported(w),isBlocked=blocked(w),isLegacy=legacy(w),label=paid?'PAGO CONFIRMADO':isLegacy?'SOLO LECTURA':(noSchedule(w)||payrollWithoutHours(w))?'FALTAN HORAS':isBlocked?'REVISAR':'LISTO';return '<div class="v5-web-row '+(isBlocked?'blocked':'')+'"><div><strong>'+esc(e.name||'Empleado')+'</strong><small>'+esc(paid?'Pago registrado o confirmado':w.status||'OPEN')+'</small></div><div>'+fmt(w.period_start)+' al '+fmt(w.period_end)+'</div><div class="v5-web-metric"><b>'+minsText(w.worked_minutes)+'</b></div><div class="v5-web-metric"><b>'+minsText(w.advanced_weekend_minutes)+'</b></div><div class="v5-web-metric"><b>'+minsText(w.overtime_minutes)+'</b></div><div><span class="v5-badge '+(paid?'muted':isBlocked?'warn':'ok')+'">'+label+'</span></div><div class="v5-web-action"><button class="v5-btn '+(isBlocked||paid||isLegacy?'':'primary')+'" data-v5-open="'+esc(w.id)+'">'+(paid||isLegacy?'Ver':isBlocked?'Resolver':'Liquidar')+'</button></div></div>'});return h+'</div></div>';
   }
   function bind(blockedRows){
-    payTable.querySelectorAll('[data-v5-open]').forEach(function(b){b.onclick=function(){var id=b.dataset.v5Open,w=(typeof weeklyPayrolls!=='undefined'&&weeklyPayrolls||[]).find(function(x){return String(x.id)===String(id)});if(w&&(String(w.status||'')==='PAID'||!blocked(w))&&typeof payrollDetail==='function')payrollDetail(id);else openReview(id)}});
+    payTable.querySelectorAll('[data-v5-open]').forEach(function(b){b.onclick=function(){var id=b.dataset.v5Open,w=(typeof weeklyPayrolls!=='undefined'&&weeklyPayrolls||[]).find(function(x){return String(x.id)===String(id)});if(w&&(String(w.status||'')==='PAID'||payrollPaymentReported(w)||!blocked(w))&&typeof payrollDetail==='function')payrollDetail(id);else openReview(id)}});
     var review=document.getElementById('v5Review'),history=document.getElementById('v5History');
     if(review)review.onclick=function(){var first=blockedRows.find(function(w){return !legacy(w)});if(first)openReview(first.id);else toast('No hay incidencias pendientes.')};
     if(history)history.onclick=function(){window.auditV5History=window.auditV5History!==true;render()};
   }
   function render(){
     if(typeof payTable==='undefined'||!payTable)return;
-    var all=rows(),today=localISODate(),currentPeriod=function(w){return String(w.period_start||'')<=today&&String(w.period_end||'')>=today},queue=all.filter(function(w){return ['OPEN','DUE'].includes(String(w.status||''))&&!legacy(w)&&payrollMatchesPendingScope(w,today)&&(!w.pay_date||String(w.pay_date)<=addDaysISO(today,1)||currentPeriod(w))}),shown=window.auditV5History===true?all:queue,blockedRows=queue.filter(blocked),pending=queue.length,reviewCount=queue.reduce(function(n,w){return n+Number(w.review_count||0)},0);
-    payTable.innerHTML=window.matchMedia('(max-width:760px)').matches?mobileMarkup(shown,blockedRows,pending,reviewCount):webMarkup(shown,blockedRows,pending,reviewCount);
+    const all=rows(),today=localISODate();
+    const unpaid=w=>['OPEN','DUE'].includes(w.status)&&!legacy(w)&&w.pay_date>=PAYROLL_LIVE_FROM&&!payrollPaymentReported(w)&&emp(w.employee_id).active;
+    const current=all.filter(w=>unpaid(w)&&payrollCurrentWeek(w,today)&&payrollMatchesPendingScope(w,today));
+    const queue=current.filter((w,i)=>current.findIndex(x=>x.employee_id===w.employee_id)===i);
+    const older=all.filter(w=>unpaid(w)&&w.period_end<today);
+    const shown=window.auditV5History===true?all:queue,blockedRows=queue.filter(blocked),pending=queue.length,reviewCount=queue.reduce(function(n,w){return n+Number(w.review_count||0)},0);
+    const mobile=window.matchMedia('(max-width:760px)').matches;
+    const markup=mobile?mobileMarkup: webMarkup;
+    payTable.innerHTML=markup(shown,blockedRows,pending,reviewCount)+(window.auditV5History!==true&&older.length?
+      '<details class="card" style="margin:12px 0;padding:12px"><summary>Períodos anteriores pendientes de conciliación · '+older.length+'</summary>'+
+      '<p class="small muted">No se suman a la semana actual. Revisá el período antes de registrar un pago.</p>'+
+      payrollShiftMarkup(older,rowMobile)+'</details>':'');
     bind(blockedRows);
   }
   var oldRender=typeof renderPeople==='function'?renderPeople:null;

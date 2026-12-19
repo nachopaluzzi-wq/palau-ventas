@@ -155,7 +155,7 @@
     const left=regular-actual-pendingAdvance;
     const awaiting=rows.some(r=>!r.prior&&r.due&&!r.advanceDue&&['En curso','Programado'].includes(r.label));
     const noPin=typeof employeeHasPin==='function'&&!employeeHasPin(w.employee_id)&&w.status!=='PAID'&&!actual&&!advanced&&!Number(w.unresolved_count)&&Number(w.worked_minutes)===regular&&regular>0;
-    const label=w.status==='PAID'?'Pagado':noPin?'Habitual sin PIN':!rows.length?'Sin desglose':Number(w.unresolved_count)>0?'Revisar fichajes':left<=0?'Cubiertas':awaiting?'Semana en curso':'Faltan horas';
+    const label=typeof payrollWithoutHours==='function'&&payrollWithoutHours(w)?'Sin horas cargadas':w.status==='PAID'?'Pagado':noPin?'Habitual sin PIN':!rows.length?'Sin desglose':Number(w.unresolved_count)>0?'Revisar fichajes':left<=0?'Cubiertas':awaiting?'Semana en curso':'Faltan horas';
     const tone=label==='Cubiertas'?'green':label==='Faltan horas'||label==='Revisar fichajes'?'yellow':'neutral';
     return {regular,actual,advanced,rawMissing,left,tone,label,known:rows.length>0,noPin};
   }
@@ -166,7 +166,7 @@
     const known=q.known&&!q.noPin;
     const suggested=w.status==='PAID'?0:Math.max(0,mins(w.extra_minutes)-pay);
     const net=w.net_total==null?null:Number(w.net_total);
-    const showBase=liquidated!=null&&Number.isFinite(net);
+    const showBase=liquidated!=null&&Number.isFinite(net)&&!(typeof payrollWithoutHours==='function'&&payrollWithoutHours(w));
     const payLabel=w.status==='PAID'?'Total pagado':readyPreview(w)&&!Number(w.unresolved_count)||w.status==='DUE'?'Total a liquidar':'Total estimado';
     const summaryTiles=[['Horas registradas',known?hrs(q.actual):'—',''],['Horas adelantadas',hrs(q.advanced),'Horario habitual'],['Extras confirmadas',extraMin(pay),suggested?extraMin(suggested)+' para revisar':'']];
     const payBanner=showBase?'<div class="sa-week-pay"><div><span>'+payLabel+'</span><strong>'+amount(net)+'</strong></div><div><span>Horas de base para el pago</span><strong>'+hrs(liquidated)+'</strong><small>'+(rate>0?amount(rate)+' por hora':'')+(q.regular!==liquidated?' · Habitual: '+hrs(q.regular):'')+'</small></div></div>':'';
@@ -190,10 +190,11 @@
     const today=dates.format(new Date());
     const periods=ws(), active=es().filter(e=>e.active);
     const open=active.map(e=>{
-      const pp=periods.filter(w=>w.employee_id===e.id&&w.source_mode!=='LEGACY_CONFIRM'&&w.period_start<=today&&w.period_end>=move(today,-8));
+      const pp=periods.filter(w=>w.employee_id===e.id&&w.source_mode!=='LEGACY_CONFIRM'&&!(typeof payrollPaymentReported==='function'&&payrollPaymentReported(w))&&w.period_start<=today&&w.period_end>=move(today,-8));
       const byEnd=(a,b)=>String(b.period_end).localeCompare(String(a.period_end));
+      const current=pp.find(w=>w.period_start<=today&&w.period_end>=today);
       const due=pp.filter(w=>w.pay_date<=today&&w.status!=='PAID').sort((a,b)=>String(b.pay_date).localeCompare(String(a.pay_date)))[0];
-      return [e,due||pp.filter(w=>w.status!=='PAID').sort(byEnd)[0]||pp.sort(byEnd)[0]];
+      return [e,current||due||pp.filter(w=>w.status!=='PAID').sort(byEnd)[0]||pp.sort(byEnd)[0]];
     }).filter(x=>x[1]).map(([e,w])=>({e,w,q:summary(w)}));
     open.sort((a,b)=>Number(b.q.tone==='yellow')-Number(a.q.tone==='yellow')||a.e.name.localeCompare(b.e.name,'es'));
     return open.length?'<div class="sa-week-overview" aria-label="Fichajes por resolver"><h3>Fichajes por resolver</h3>'+open.map(({e,w})=>'<article class="sa-week-person"><div><b>'+escape(e.name)+'</b> <small>'+range(w.period_start,w.period_end)+'</small></div>'+compare(w)+'<button type="button" class="sa-week-open" data-sa-week-open="'+escape(w.id)+'">Ver días</button></article>').join('')+'</div>':'';
@@ -217,6 +218,7 @@
       const label=range(w.period_start,w.period_end);
       if(period&&period.textContent!==label)period.textContent=label;
       const holder=b.parentElement;
+      if(typeof payrollPaymentReported==='function'&&payrollPaymentReported(w))return;
       if(!holder.querySelector('[data-sa-week-open]')){
         const button=document.createElement('button');button.type='button';button.className='v5-btn sa-week-open';
         button.textContent='Ver horas';button.dataset.saWeekOpen=w.id;button.setAttribute('aria-label','Ver horas de '+(es().find(e=>e.id===w.employee_id)?.name||'la semana'));holder.insertBefore(button,b);
