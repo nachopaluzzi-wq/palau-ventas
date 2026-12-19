@@ -28,7 +28,7 @@ button{cursor:pointer}
 </style>
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script defer src="/sa-fichaje-pc.js?v=20261206_pc_vinculada"></script>
-<script defer src="/appjs-runtime.js?v=20261219_periodos_y_horas"></script>
+<script defer src="/appjs-runtime.js?v=20261219_simulacion_liquidaciones"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style id="sa-attendance-alert">
 #auditAttendanceAlert{margin:12px 0;border:1px solid #f3b74d;border-left:5px solid #e08b00;border-radius:14px;background:#fff9eb;color:#24344d;padding:12px;box-shadow:0 3px 14px rgba(25,45,75,.08)}
@@ -173,7 +173,8 @@ body.audit-ui-v5 .sa-v5-amount{display:block;color:#173b6d;font-size:11px;font-w
  }
  function payrollHoursSummary(w){
   var rate=Number(w.hourly_rate),base=Number(w.base_amount);
-  var advanced=Number(w.advanced_weekend_minutes);
+  var simulated=window.saPayrollWeek?.summary(w);
+  var advanced=Number(simulated?.advanced??w.advanced_weekend_minutes);
   var baseMinutes=w.base_amount!=null&&Number.isFinite(base)&&Number.isFinite(rate)&&rate>0?Math.round(base*60/rate):null;
   return {baseMinutes:baseMinutes,advanced:Number.isFinite(advanced)&&advanced>0?Math.round(advanced):0};
  }
@@ -185,7 +186,7 @@ body.audit-ui-v5 .sa-v5-amount{display:block;color:#173b6d;font-size:11px;font-w
    n=document.createElement('small');n.className='sa-v5-advanced';
    if(anchor)anchor.insertAdjacentElement('afterend',n);else container.appendChild(n);
   }
-  var label='Adelantadas: '+mins(hours.advanced)+' (horario habitual)';
+  var label='Simuladas: '+mins(hours.advanced)+' (horario habitual)';
   if(n.textContent!==label)n.textContent=label;
  }
  function notePayrollBase(container,w){
@@ -343,8 +344,8 @@ body .kwrap .kfooter {color:#4f6a68!important;font-size:12px!important}
 #sa-quick-attendance .sa-quick-edit input{display:block;width:100%;min-width:0;margin-top:4px}
 #sa-quick-attendance #sa-quick-tomorrow{width:auto;display:inline;margin:0 4px 0 0}
 </style>
-<link rel="stylesheet" href="/sa-desglose-semanal.css?v=20261219_periodos_y_horas">
-<script defer src="/sa-desglose-semanal.js?v=20261219_periodos_y_horas"></script>
+<link rel="stylesheet" href="/sa-desglose-semanal.css?v=20261219_simulacion_liquidaciones">
+<script defer src="/sa-desglose-semanal.js?v=20261219_simulacion_liquidaciones"></script>
 <script defer src="/sa-cobros-empleado.js?v=20261206_cobros"></script>
 <script defer src="/sa-fichajes-rapidos.js?v=20261212_fichajes_cierre"></script>
 <link rel="stylesheet" href="/sa-editorial.css?v=20261204_editorial">

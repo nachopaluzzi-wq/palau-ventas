@@ -117,19 +117,32 @@
       const good=t=>complete(t)&&!auto(t)&&['EMPLOYEE','ADMIN'].includes(t.close_source)&&
         ['AUTO_OK','AUTO_NO_EXTRA','APPROVED','NO_SCHEDULE'].includes(t.review_status)&&
         !['MISSING_CLOCK_OUT','ASSUMED_MISSING_PUNCH'].includes(t.anomaly_code);
-      const fridayAdvance=friday&&r.d===(w.pay_date||move(w.period_end,-2))&&!!planned(r.d,shift)&&!absent(ov)&&(!marks.length||!marks.every(good));
-      const sundayAdvance=(r.advance||calendar&&!r.prior&&r.d>=move(w.period_start,5)&&shift?.active)&&!absent(ov)&&(!marks.length||!marks.every(good));
-      const [tone,label]=status(r.d,marks,ov,shift,{today,now,advance:(sundayAdvance||fridayAdvance)&&!marks.length,prior:r.prior});
+      const due=duration(shift);
+      const activePeriod=w.period_start<=today&&today<=w.period_end;
+      const live=w.status!=='PAID'&&w.source_mode!=='LEGACY_CONFIRM'&&activePeriod;
+      const openOnly=marks.length===1&&!!marks[0].clock_in_at&&!marks[0].clock_out_at&&
+        marks[0].review_status==='OPEN'&&!marks[0].anomaly_code&&(!marks[0].shift_changed||ov?.status==='REPLACEMENT');
+      const normalOpen=openOnly&&status(r.d,marks,ov,shift,{today,now})[1]==='En curso';
+      const plannedFriday=friday&&r.d===(w.pay_date||move(w.period_end,-2));
+      const plannedWeekend=r.advance||calendar&&r.d>=move(w.period_start,5);
+      const provisionalFriday=live&&calendar&&r.d===today&&r.d===move(w.period_start,4)&&normalOpen;
+      const canProject=!r.prior&&due>0&&!absent(ov)&&marks.length<2&&(!openOnly||normalOpen||plannedFriday||plannedWeekend);
+      const scheduledAdvance=(plannedFriday||plannedWeekend)&&canProject;
+      const projection=canProject&&(provisionalFriday||scheduledAdvance&&
+        (live||(!marks.length||!marks.every(good))));
+      const simulated=projection&&(!marks.length||openOnly);
+      const [tone,label]=simulated?['neutral','Simulado (habitual)']:
+        projection&&marks.every(good)?['neutral','Base adelantada']:
+        status(r.d,marks,ov,shift,{today,now,prior:r.prior});
       const actual=marks.filter(t=>!auto(t));
       const mark=actual.length===1&&validClose(actual[0])&&!absent(ov)?actual[0]:null;
-      const dayExtra=mark?mins(mark.overtime_minutes):0;
+      const dayExtra=mark&&!projection?mins(mark.overtime_minutes):0;
       const safe=actual.filter(complete);
       const accepted=(tone==='green'||tone==='blue')&&!absent(ov);
-      const credited=(accepted||label==='Fichó en franco')&&!r.prior?safe.filter(t=>t.review_status!=='REJECTED'&&(good(t)||corrected(t))).reduce((sum,t)=>sum+mins(t.worked_minutes??((Date.parse(t.clock_out_at)-Date.parse(t.clock_in_at))/60000)),0):0;
+      const credited=!projection&&(accepted||label==='Fichó en franco')&&!r.prior?safe.filter(t=>t.review_status!=='REJECTED'&&(good(t)||corrected(t))).reduce((sum,t)=>sum+mins(t.worked_minutes??((Date.parse(t.clock_out_at)-Date.parse(t.clock_in_at))/60000)),0):0;
       const hours=credited?hrs(credited):'';
-      const due=duration(shift);
-      const advanceDue=!absent(ov)&&(sundayAdvance||fridayAdvance)?due:0;
-      let when=sundayAdvance||fridayAdvance?planned(r.d,shift):absent(ov)?'':actual.map(t=>{
+      const advanceDue=projection?due:0;
+      let when=projection?planned(r.d,shift):absent(ov)?'':actual.map(t=>{
         const a=time(t.clock_in_at),b=time(t.clock_out_at);
         return a||b?(a||'—')+'–'+(b||'—')+(b&&dates.format(new Date(t.clock_out_at))!==r.d?' +1':''):'';
       }).filter(Boolean).join(' · ');
@@ -143,13 +156,15 @@
         }
       }
       if(!when)when='';
-      return {...r,tone,label,when,hours,dayExtra,paidExtra,fridayAdvance:fridayAdvance||sundayAdvance,credited,due,advanceDue,planned:planned(r.d,shift),editable:!(w.status==='PAID'||w.source_mode==='LEGACY_CONFIRM')&&r.d<=today};
+      return {...r,tone,label,when,hours,dayExtra,paidExtra,simulated,projection,provisionalFriday,credited,due,advanceDue,planned:planned(r.d,shift),editable:!(w.status==='PAID'||w.source_mode==='LEGACY_CONFIRM')&&r.d<=today};
     });
   }
   function summary(w,rows=models(w)){
     const regular=mins(Number(w.regular_hours||0)*60);
     const actual=rows.reduce((n,r)=>n+r.credited,0), calendar=w.calculation_version==='v6-saturday-calendar';
-    const advanced=calendar&&w.advanced_weekend_minutes!=null?mins(w.advanced_weekend_minutes):rows.reduce((n,r)=>n+r.advanceDue,0);
+    const pending=rows.reduce((n,r)=>n+r.advanceDue,0);
+    const provisional=rows.reduce((n,r)=>n+(r.provisionalFriday?r.advanceDue:0),0);
+    const advanced=w.advanced_weekend_minutes!=null?mins(w.advanced_weekend_minutes)+provisional:pending;
     const pendingAdvance=rows.reduce((n,r)=>n+r.advanceDue,0);
     const rawMissing=regular-actual;
     const left=regular-actual-pendingAdvance;
@@ -168,7 +183,7 @@
     const net=w.net_total==null?null:Number(w.net_total);
     const showBase=liquidated!=null&&Number.isFinite(net)&&!(typeof payrollWithoutHours==='function'&&payrollWithoutHours(w));
     const payLabel=w.status==='PAID'?'Total pagado':readyPreview(w)&&!Number(w.unresolved_count)||w.status==='DUE'?'Total a liquidar':'Total estimado';
-    const summaryTiles=[['Horas registradas',known?hrs(q.actual):'—',''],['Horas adelantadas',hrs(q.advanced),'Horario habitual'],['Extras confirmadas',extraMin(pay),suggested?extraMin(suggested)+' para revisar':'']];
+    const summaryTiles=[['Horas registradas',known?hrs(q.actual):'—',''],['Horas simuladas / adelantadas',hrs(q.advanced),'Horario habitual, no fichaje real'],['Extras confirmadas',extraMin(pay),suggested?extraMin(suggested)+' para revisar':'']];
     const payBanner=showBase?'<div class="sa-week-pay"><div><span>'+payLabel+'</span><strong>'+amount(net)+'</strong></div><div><span>Horas de base para el pago</span><strong>'+hrs(liquidated)+'</strong><small>'+(rate>0?amount(rate)+' por hora':'')+(q.regular!==liquidated?' · Habitual: '+hrs(q.regular):'')+'</small></div></div>':'';
     return payBanner+'<div class="sa-week-totals sa-week-compare">'+
       summaryTiles.map(([l,v,p])=>'<div><span>'+l+'</span><strong>'+v+'</strong>'+(p?'<small>'+escape(p)+'</small>':'')+'</div>').join('')+
@@ -182,9 +197,9 @@
   function content(w){
     const rows=models(w);
     return '<section class="sa-week-content" aria-label="Desglose semanal">'+compare(w,rows)+
-      (rows.length?'<div class="sa-week-days">'+rows.map(r=>'<div class="sa-week-row sa-week-'+r.tone+(r.prior?' sa-week-prior':'')+'"><time datetime="'+r.d+'">'+date(r.d)+'</time><div class="sa-week-when">'+escape(r.prior?'':r.when)+(r.prior?'<small>Semana anterior · solo extras</small>':r.fridayAdvance&&r.tone!=='neutral'?'<small>Habitual adelantado</small>':r.label==='Cambio de turno'?'<small>Reemplaza el horario habitual</small>':r.planned&&r.when!==r.planned?'<small>Habitual '+escape(r.planned)+'</small>':'')+'</div><div class="sa-week-status"><span>'+r.label+'</span>'+(!r.prior&&r.dayExtra?'<small>'+extraMin(r.dayExtra)+' extra registrada</small>':'')+(r.hours||r.paidExtra||r.advanceDue?'<b>'+escape(r.hours||(r.paidExtra?r.paidExtra+' extra':hrs(r.advanceDue)))+'</b>':'')+'</div>'+
+      (rows.length?'<div class="sa-week-days">'+rows.map(r=>'<div class="sa-week-row sa-week-'+r.tone+(r.prior?' sa-week-prior':'')+'"><time datetime="'+r.d+'">'+date(r.d)+'</time><div class="sa-week-when">'+escape(r.prior?'':r.when)+(r.prior?'<small>Semana anterior · solo extras</small>':r.projection&&r.tone!=='neutral'?'<small>Base habitual simulada · revisar fichaje</small>':r.label==='Cambio de turno'?'<small>Reemplaza el horario habitual</small>':r.planned&&r.when!==r.planned?'<small>Habitual '+escape(r.planned)+'</small>':'')+'</div><div class="sa-week-status"><span>'+r.label+'</span>'+(!r.prior&&r.dayExtra?'<small>'+extraMin(r.dayExtra)+' extra registrada</small>':'')+(r.hours||r.paidExtra||r.advanceDue?'<b>'+escape(r.hours||(r.paidExtra?r.paidExtra+' extra':hrs(r.advanceDue)))+'</b>':'')+'</div>'+
        (r.editable?'<button class="sa-week-edit" type="button" data-sa-week-edit="'+escape(w.id)+'" data-sa-week-day="'+r.d+'" aria-label="Editar '+date(r.d)+'">Editar</button>':'')+'</div>').join('')+'</div>':'<p class="sa-week-empty">Sin detalle diario disponible para este período.</p>')+
-       advanceDetail(w)+'<details class="sa-week-explain"><summary>Información</summary>Registradas incluye fichajes completos y correcciones. La diferencia de horas no es el total de extras. Un fichaje en franco no confirma por sí solo una jornada extra.'+(w.period_start>='2026-12-05'?' Entrada anticipada: mínimo 1 h antes. Salida: más de 15 min después. Se redondea por día.':'')+'</details></section>';
+       advanceDetail(w)+'<details class="sa-week-explain"><summary>Información</summary>Registradas incluye fichajes completos y correcciones. Simulado usa el turno habitual, no cierra el fichaje ni anticipa extras. La diferencia de horas no es el total de extras. Un fichaje en franco no confirma por sí solo una jornada extra.'+(w.period_start>='2026-12-05'?' Entrada anticipada: mínimo 1 h antes. Salida: más de 15 min después. Se redondea por día.':'')+'</details></section>';
   }
   function overview(){
     const today=dates.format(new Date());
