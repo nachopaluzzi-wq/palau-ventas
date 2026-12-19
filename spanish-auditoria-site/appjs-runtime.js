@@ -3782,7 +3782,7 @@ async function loadPeople(){
   sb.from('audit_employee_vacation_balances').select('*'),
   sb.from('audit_employee_access').select('employee_id,active'),
   sb.from('audit_employee_time_debt').select('*'),
-  sb.from('audit_attendance_overrides').select('employee_id,work_date,status').gte('work_date',cutoff)
+  sb.from('audit_attendance_overrides').select('employee_id,work_date,status,reason').gte('work_date',cutoff)
  ]);
  let err=rs.map(x=>x.error).find(Boolean);
  if(err)return A(err.message);

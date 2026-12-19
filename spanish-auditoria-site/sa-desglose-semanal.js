@@ -25,6 +25,7 @@
   const os=()=>typeof attendanceOverrides==='undefined'?[]:attendanceOverrides||[];
   const auto=t=>t?.auto_closed===true||String(t?.close_source).toUpperCase()==='AUTO'||/^ASSUMED/.test(t?.anomaly_code||'');
   const absent=o=>o?.status==='ABSENT';
+  const confirmedOff=o=>o?.status==='REPLACEMENT'&&/^Franco confirmado:/i.test(o.reason||'');
   const corrected=t=>String(t?.close_source).toUpperCase()==='ADMIN'&&!auto(t);
   const complete=t=>!!t?.clock_in_at&&!!t?.clock_out_at&&Date.parse(t.clock_out_at)>Date.parse(t.clock_in_at);
   const planned=(d,s)=>s?.active&&s.work_end&&s.work_start?s.work_start.slice(0,5)+'–'+s.work_end.slice(0,5):'';
@@ -66,6 +67,7 @@
   function status(d,marks,ov,shift,{today,now,advance=false,prior=false}={}){
     if(advance)return ['neutral','Adelantado'];
     if(absent(ov))return ['blue','Ausencia confirmada'];
+    if(confirmedOff(ov)&&!marks.length)return ['blue','Franco confirmado'];
     if(marks.some(auto))return ['red','Automático'];
     if(marks.length){
       if(marks.length>1)return ['yellow','Marcas repetidas'];
@@ -117,7 +119,7 @@
       const good=t=>complete(t)&&!auto(t)&&['EMPLOYEE','ADMIN'].includes(t.close_source)&&
         ['AUTO_OK','AUTO_NO_EXTRA','APPROVED','NO_SCHEDULE'].includes(t.review_status)&&
         !['MISSING_CLOCK_OUT','ASSUMED_MISSING_PUNCH'].includes(t.anomaly_code);
-      const due=duration(shift);
+      const due=confirmedOff(ov)?0:duration(shift);
       const activePeriod=w.period_start<=today&&today<=w.period_end;
       const live=w.status!=='PAID'&&w.source_mode!=='LEGACY_CONFIRM'&&activePeriod;
       const openOnly=marks.length===1&&!!marks[0].clock_in_at&&!marks[0].clock_out_at&&
@@ -136,7 +138,8 @@
         status(r.d,marks,ov,shift,{today,now,prior:r.prior});
       const actual=marks.filter(t=>!auto(t));
       const mark=actual.length===1&&validClose(actual[0])&&!absent(ov)?actual[0]:null;
-      const dayExtra=mark&&!projection?mins(mark.overtime_minutes):0;
+      const rawExtra=mark&&!projection?mins(mark.overtime_minutes):0;
+      const dayExtra=r.d>='2026-12-05'?(rawExtra>15?Math.floor((rawExtra+15)/30)*30:0):rawExtra;
       const safe=actual.filter(complete);
       const accepted=(tone==='green'||tone==='blue')&&!absent(ov);
       const credited=!projection&&(accepted||label==='Fichó en franco')&&!r.prior?safe.filter(t=>t.review_status!=='REJECTED'&&(good(t)||corrected(t))).reduce((sum,t)=>sum+mins(t.worked_minutes??((Date.parse(t.clock_out_at)-Date.parse(t.clock_in_at))/60000)),0):0;
@@ -174,6 +177,40 @@
     const tone=label==='Cubiertas'?'green':label==='Faltan horas'||label==='Revisar fichajes'?'yellow':'neutral';
     return {regular,actual,advanced,rawMissing,left,tone,label,known:rows.length>0,noPin};
   }
+  function quickSummary(w){
+    const noted=typeof payrollPaymentReported==='function'&&payrollPaymentReported(w);
+    const paid=w.status==='PAID', legacy=w.source_mode==='LEGACY_CONFIRM';
+    const rate=Number(w.hourly_rate), regular=mins(Number(w.regular_hours)*60);
+    const base=w.base_amount!=null&&rate>0?mins(Number(w.base_amount)*60/rate):null;
+    const included=mins(w.overtime_minutes), suggested=mins(w.extra_minutes);
+    const finalExtras=paid||w.overtime_source==='MANUAL';
+    const extras=finalExtras?included:Math.max(included,suggested);
+    const q=summary(w);
+    const absentRows=os().filter(o=>o.employee_id===w.employee_id&&o.work_date>=w.period_start&&o.work_date<=w.period_end&&absent(o));
+    const absence=mins(w.absence_minutes), review=Number(w.unresolved_count)>0;
+    const missing=typeof payrollWithoutHours==='function'&&payrollWithoutHours(w);
+    const haveBase=base!=null&&regular>0&&!missing;
+    const out=[(regular?'<strong>'+hrs(regular)+' habituales</strong>':'<strong>Horas habituales sin cargar</strong>')+
+      (rate>0?' · '+amount(rate)+'/h':'')];
+    if(regular&&!legacy){
+      if(absentRows.length||absence&&!review)out.push('Con ausencias registradas'+(absence?' · '+hrs(absence):''));
+      else if(absence&&review)out.push('Horas faltantes por revisar · '+hrs(absence));
+      else out.push('Sin ausencias registradas');
+      if(absentRows.length||absence)out.push((q.noPin?'Base habitual a liquidar':'Total horas registradas')+' · '+hrs(q.noPin?base:mins(w.worked_minutes)));
+    }
+    if(haveBase&&!legacy){
+      if(noted)out.push('Extras detectadas: '+hrs(suggested)+' · Pago confirmado, importe no informado');
+      else {
+        const label=paid?'Total liquidado':finalExtras?'Total con extras':'Total estimado con extras';
+        const gross=amount(Number(w.base_amount)+Math.round(extras*rate/60*100)/100);
+        out.push('Horas extras '+(finalExtras?'incluidas':'detectadas')+': <strong>'+hrs(extras)+'</strong>'+
+          (!finalExtras&&suggested>included?' · Pendientes de confirmar':''));
+        out.push(label+': <strong>'+hrs(base+extras)+'</strong> · '+gross+(Number(w.net_total)!==Number(w.base_amount)+Number(w.overtime_amount||0)?' · Bruto':''));
+      }
+    }else if(noted)out.push('Pago confirmado · Importe no informado');
+    if(q.advanced>0&&!paid&&!noted)out.push('Base: '+hrs(q.advanced)+' simuladas según horario habitual');
+    return out.map(l=>'<span>'+l+'</span>').join('');
+  }
   function compare(w,rows=models(w)){
     const q=summary(w,rows),rate=Number(w.hourly_rate);
     const pay=mins(w.overtime_minutes??0);
@@ -196,7 +233,7 @@
   }
   function content(w){
     const rows=models(w);
-    return '<section class="sa-week-content" aria-label="Desglose semanal">'+compare(w,rows)+
+    return '<section class="sa-week-content" aria-label="Desglose semanal"><div class="sa-pay-summary">'+quickSummary(w)+'</div>'+((typeof payrollPaymentReported==='function'&&payrollPaymentReported(w))?'':compare(w,rows))+
       (rows.length?'<div class="sa-week-days">'+rows.map(r=>'<div class="sa-week-row sa-week-'+r.tone+(r.prior?' sa-week-prior':'')+'"><time datetime="'+r.d+'">'+date(r.d)+'</time><div class="sa-week-when">'+escape(r.prior?'':r.when)+(r.prior?'<small>Semana anterior · solo extras</small>':r.projection&&r.tone!=='neutral'?'<small>Base habitual simulada · revisar fichaje</small>':r.label==='Cambio de turno'?'<small>Reemplaza el horario habitual</small>':r.planned&&r.when!==r.planned?'<small>Habitual '+escape(r.planned)+'</small>':'')+'</div><div class="sa-week-status"><span>'+r.label+'</span>'+(!r.prior&&r.dayExtra?'<small>'+extraMin(r.dayExtra)+' extra registrada</small>':'')+(r.hours||r.paidExtra||r.advanceDue?'<b>'+escape(r.hours||(r.paidExtra?r.paidExtra+' extra':hrs(r.advanceDue)))+'</b>':'')+'</div>'+
        (r.editable?'<button class="sa-week-edit" type="button" data-sa-week-edit="'+escape(w.id)+'" data-sa-week-day="'+r.d+'" aria-label="Editar '+date(r.d)+'">Editar</button>':'')+'</div>').join('')+'</div>':'<p class="sa-week-empty">Sin detalle diario disponible para este período.</p>')+
        advanceDetail(w)+'<details class="sa-week-explain"><summary>Información</summary>Registradas incluye fichajes completos y correcciones. Simulado usa el turno habitual, no cierra el fichaje ni anticipa extras. La diferencia de horas no es el total de extras. Un fichaje en franco no confirma por sí solo una jornada extra.'+(w.period_start>='2026-12-05'?' Entrada anticipada: mínimo 1 h antes. Salida: más de 15 min después. Se redondea por día.':'')+'</details></section>';
@@ -233,7 +270,17 @@
       const label=range(w.period_start,w.period_end);
       if(period&&period.textContent!==label)period.textContent=label;
       const holder=b.parentElement;
-      if(typeof payrollPaymentReported==='function'&&payrollPaymentReported(w))return;
+      const desktop=row.classList.contains('v5-web-row');
+      const target=desktop?row.children[0]:row;
+      let brief=target.querySelector('.sa-pay-summary');
+      if(!brief){
+        brief=document.createElement('div');brief.className='sa-pay-summary';
+        if(desktop)target.append(brief);else row.insertBefore(brief,row.querySelector('.v5-row-bottom'));
+      }
+      const next=quickSummary(w);
+      if(brief.lastPayrollMarkup!==next){brief.lastPayrollMarkup=next;brief.innerHTML=next;}
+      row.classList.add('sa-pay-summary-row');
+      if(desktop)row.closest('.v5-web-table')?.classList.add('sa-pay-summary-table');
       if(!holder.querySelector('[data-sa-week-open]')){
         const button=document.createElement('button');button.type='button';button.className='v5-btn sa-week-open';
         button.textContent='Ver horas';button.dataset.saWeekOpen=w.id;button.setAttribute('aria-label','Ver horas de '+(es().find(e=>e.id===w.employee_id)?.name||'la semana'));holder.insertBefore(button,b);
@@ -275,5 +322,5 @@
     if(dialog?.open)dialog.close();
     window.saEditAttendanceDay(id,day);
   });
-  window.saPayrollWeek={date,range,content,models,status,summary,overview};
+  window.saPayrollWeek={date,range,content,models,status,summary,overview,quickSummary};
 })();

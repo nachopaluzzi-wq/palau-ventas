@@ -28,7 +28,7 @@ button{cursor:pointer}
 </style>
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script defer src="/sa-fichaje-pc.js?v=20261206_pc_vinculada"></script>
-<script defer src="/appjs-runtime.js?v=20261219_simulacion_liquidaciones"></script>
+<script defer src="/appjs-runtime.js?v=20261219_resumen_liquidaciones"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style id="sa-attendance-alert">
 #auditAttendanceAlert{margin:12px 0;border:1px solid #f3b74d;border-left:5px solid #e08b00;border-radius:14px;background:#fff9eb;color:#24344d;padding:12px;box-shadow:0 3px 14px rgba(25,45,75,.08)}
@@ -344,8 +344,17 @@ body .kwrap .kfooter {color:#4f6a68!important;font-size:12px!important}
 #sa-quick-attendance .sa-quick-edit input{display:block;width:100%;min-width:0;margin-top:4px}
 #sa-quick-attendance #sa-quick-tomorrow{width:auto;display:inline;margin:0 4px 0 0}
 </style>
-<link rel="stylesheet" href="/sa-desglose-semanal.css?v=20261219_simulacion_liquidaciones">
-<script defer src="/sa-desglose-semanal.js?v=20261219_simulacion_liquidaciones"></script>
+<link rel="stylesheet" href="/sa-desglose-semanal.css?v=20261219_resumen_liquidaciones">
+<style id="sa-compact-pay">
+.sa-pay-summary{display:grid;gap:4px;line-height:1.35;margin:6px 0 8px;font-size:12px;color:#22434b;overflow-wrap:anywhere}
+.sa-pay-summary strong{color:#163d38}
+#payTable .sa-pay-summary-row :is(.sa-v5-rate-line,.sa-v5-amount,.sa-v5-advanced,.sa-v5-row-metrics,.sa-payroll-evidence){display:none!important}
+#payTable .sa-pay-summary-table .v5-web-head,#payTable .sa-pay-summary-table .v5-web-row{grid-template-columns:minmax(0,2.7fr) minmax(0,1fr) minmax(0,.9fr) auto!important}
+#payTable .sa-pay-summary-table .v5-web-head>:nth-child(n+3):nth-child(-n+5),#payTable .sa-pay-summary-table .v5-web-row>.v5-web-metric{display:none}
+#payTable .sa-pay-summary-row .v5-row-bottom{flex-wrap:wrap;gap:5px}
+.sa-week-content>.sa-pay-summary{padding:8px 12px;background:#f3f8f6;border:1px solid #d8e8e2;border-radius:8px}
+</style>
+<script defer src="/sa-desglose-semanal.js?v=20261219_resumen_liquidaciones"></script>
 <script defer src="/sa-cobros-empleado.js?v=20261206_cobros"></script>
 <script defer src="/sa-fichajes-rapidos.js?v=20261212_fichajes_cierre"></script>
 <link rel="stylesheet" href="/sa-editorial.css?v=20261204_editorial">
