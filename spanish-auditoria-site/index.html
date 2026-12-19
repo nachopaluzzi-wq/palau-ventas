@@ -141,6 +141,8 @@ body.audit-ui-v5 .sa-v5-row-metric{background:#f4f8fd;border:1px solid #d6e2ef;b
 body.audit-ui-v5 .sa-v5-row-metric small{display:block;color:#71839a;font-size:9px;line-height:1.1;text-transform:uppercase;letter-spacing:.03em}
 body.audit-ui-v5 .sa-v5-row-metric b{display:block;color:#173b6d;font-size:13px;line-height:1.2;margin-top:3px;white-space:nowrap}
 #payTable .sa-v5-rate-line{margin-top:2px;font-size:12px;line-height:1.25;font-weight:750;color:#173b6d;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#payTable .sa-v5-advanced{display:block;margin:0 0 8px;padding:6px 8px;border-radius:7px;background:#eaf5ef;color:#204d3f;font-size:12px;line-height:1.35;overflow-wrap:anywhere}
+#payTable .v5-web-row .sa-v5-advanced{margin:4px 0 0}
 body.audit-ui-v5 .sa-v5-amount{display:block;color:#173b6d;font-size:11px;font-weight:800;margin-top:4px}
 @media(max-width:760px){body.audit-ui-v5 .sa-v5-row-metrics{gap:5px;margin:9px 0 10px}body.audit-ui-v5 .sa-v5-row-metric{padding:7px 3px}body.audit-ui-v5 .sa-v5-row-metric b{font-size:12px}}
 </style>
@@ -169,9 +171,22 @@ body.audit-ui-v5 .sa-v5-amount{display:block;color:#173b6d;font-size:11px;font-w
  function payrollUsesBase(w){
   return Boolean(w&&w.status!=='PAID'&&w.source_mode==='AUTO'&&typeof employeeHasPin==='function'&&!employeeHasPin(w.employee_id)&&Number(w.worked_minutes)>0&&Number(w.worked_minutes)===Number(w.scheduled_minutes));
  }
- function fridayBaseMinutes(w){
+ function payrollHoursSummary(w){
   var rate=Number(w.hourly_rate),base=Number(w.base_amount);
-  return w.calculation_version==='v4-friday-sunday-advance'&&w.base_amount!=null&&Number.isFinite(base)&&rate>0?Math.round(base*60/rate):null;
+  var advanced=Number(w.advanced_weekend_minutes);
+  var baseMinutes=w.base_amount!=null&&Number.isFinite(base)&&Number.isFinite(rate)&&rate>0?Math.round(base*60/rate):null;
+  return {baseMinutes:baseMinutes,advanced:Number.isFinite(advanced)&&advanced>0?Math.round(advanced):0};
+ }
+ function showPayrollAdvance(container,hours,anchor){
+  if(!container)return;
+  var n=container.querySelector('.sa-v5-advanced');
+  if(!hours.advanced){if(n)n.remove();return}
+  if(!n){
+   n=document.createElement('small');n.className='sa-v5-advanced';
+   if(anchor)anchor.insertAdjacentElement('afterend',n);else container.appendChild(n);
+  }
+  var label='Adelantadas: '+mins(hours.advanced)+' (horario habitual)';
+  if(n.textContent!==label)n.textContent=label;
  }
  function notePayrollBase(container,w){
   var n=container.querySelector('.sa-payroll-evidence');
@@ -188,20 +203,23 @@ body.audit-ui-v5 .sa-v5-amount{display:block;color:#173b6d;font-size:11px;font-w
     box=document.createElement('div');box.className='sa-v5-row-metrics';
     var bottom=row.querySelector('.v5-row-bottom');if(bottom)row.insertBefore(box,bottom);else row.appendChild(box);
    }
+   var hours=payrollHoursSummary(w);
    var metrics='<div class="sa-v5-row-metric"><small>Importe</small><b>'+amount(w.net_total)+'</b></div>'+
-    '<div class="sa-v5-row-metric"><small>'+(payrollUsesBase(w)||fridayBaseMinutes(w)!=null?'Horas base':'Registradas')+'</small><b>'+mins(fridayBaseMinutes(w)??w.worked_minutes)+'</b></div>'+
+    '<div class="sa-v5-row-metric"><small>'+(hours.baseMinutes!=null||payrollUsesBase(w)?(w.status==='PAID'?'Horas de base':'Horas a liquidar'):'Registradas')+'</small><b>'+mins(hours.baseMinutes??w.worked_minutes)+'</b></div>'+
     '<div class="sa-v5-row-metric"><small>Extras</small><b>'+mins(w.overtime_minutes!=null?w.overtime_minutes:w.extra_minutes)+'</b></div>';
    if(box.innerHTML!==metrics)box.innerHTML=metrics;
+   showPayrollAdvance(row,hours,box);
    var nameCell=row.querySelector('.v5-row-top > div')||row;
    showHourlyRate(nameCell,w);
    notePayrollBase(nameCell,w);
   });
   document.querySelectorAll('#payTable .v5-web-row').forEach(function(row){
    var w=payrollFor(row);if(!w)return;
-   var first=row.children[0];showHourlyRate(first,w);if(first)notePayrollBase(first,w);if(first&&!first.querySelector('.sa-v5-amount')){
+   var first=row.children[0],hours=payrollHoursSummary(w);showHourlyRate(first,w);if(first)notePayrollBase(first,w);if(first&&!first.querySelector('.sa-v5-amount')){
     var label=w.status==='PAID'?'Importe registrado':'Importe a liquidar';
     first.insertAdjacentHTML('beforeend','<small class="sa-v5-amount">'+label+': '+amount(w.net_total)+'</small>');
    }
+   showPayrollAdvance(first,hours,first?.querySelector('.sa-v5-amount'));
   });
   var actions=document.querySelector('#payTable .audit-payroll-v5 .v5-actions');
   if(actions&&!actions.querySelector('.sa-v5-attendance')){
