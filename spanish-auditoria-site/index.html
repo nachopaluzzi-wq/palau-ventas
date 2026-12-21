@@ -101,9 +101,9 @@ button{cursor:pointer}
  #modal .sa-invoice-actions>button{display:block!important;box-sizing:border-box!important;width:100%!important;max-width:100%!important;min-width:0!important;min-height:50px!important;margin:0!important;padding:10px 14px!important;white-space:normal!important;overflow-wrap:anywhere!important;text-align:center!important;font-size:16px!important}
  #modal .sa-invoice-tabs{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:6px!important;width:100%!important;min-width:0!important;margin:0 0 14px!important}
  #modal .sa-invoice-tabs>button{box-sizing:border-box!important;min-width:0!important;width:100%!important;min-height:48px!important;margin:0!important;padding:8px 4px!important;white-space:normal!important;overflow-wrap:anywhere!important;text-align:center!important;font-size:clamp(12px,3.6vw,15px)!important;line-height:1.2!important}
- #modal .sa-invoice-entry{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(112px,auto)!important;align-items:center!important;gap:10px!important;box-sizing:border-box!important;width:100%!important;max-width:100%!important;min-width:0!important;padding:12px 4px!important}
- #modal .sa-invoice-entry>*{box-sizing:border-box!important;min-width:0!important;max-width:100%!important;overflow-wrap:anywhere!important}
- #modal .sa-invoice-entry strong,#modal .sa-invoice-entry b{white-space:normal!important;overflow-wrap:anywhere!important}
+ #modal .sa-invoice-entry:not(.sa2, .sa2 *){display:grid!important;grid-template-columns:minmax(0,1fr) minmax(112px,auto)!important;align-items:center!important;gap:10px!important;box-sizing:border-box!important;width:100%!important;max-width:100%!important;min-width:0!important;padding:12px 4px!important}
+ #modal .sa-invoice-entry:not(.sa2, .sa2 *)>*{box-sizing:border-box!important;min-width:0!important;max-width:100%!important;overflow-wrap:anywhere!important}
+ #modal .sa-invoice-entry:not(.sa2, .sa2 *) strong,#modal .sa-invoice-entry:not(.sa2, .sa2 *) b{white-space:normal!important;overflow-wrap:anywhere!important}
 }
 </style><style id="sa-mobile-modal-stability-20261202">
 @media(max-width:600px){
@@ -480,6 +480,25 @@ body #app :is(#closes,#recent) [data-sa-cash-sign="neutral"] {color:#485a78!impo
 .pos-live-channel .pos-live-tile{min-height:3.2rem;padding:.4rem}
 .pos-live-free{background:#dbeafe;color:#1e3a8a}.pos-live-ready{background:#dcfce7;color:#14532d}.pos-live-open{background:#fef9c3;color:#713f12}.pos-live-pending{background:#fee2e2;color:#7f1d1d}.pos-live-unknown{background:#f8fafc;color:#475569}
 .pos-live-event-group h3{margin:.85rem 0 .35rem}.pos-live-event-group .pos-live-alert{color:#9a3412}
+</style>
+<style id="sa-supplier-ledger-mobile">
+@media(max-width:767px){
+ #modal .modal .sheet:has(>.sa2>.nav button[onclick*="sa2Tab"]){padding:14px 12px calc(20px + env(safe-area-inset-bottom))!important}
+ #modal .modal .sheet:has(>.sa2>.nav button[onclick*="sa2Tab"])>.x{position:absolute!important;top:8px!important;right:10px!important;z-index:20!important}
+ #modal .modal .sheet:has(>.sa2>.nav button[onclick*="sa2Tab"])>.sa2{display:block!important;width:100%!important;min-width:0!important;max-width:100%!important;padding-bottom:0!important;overflow-wrap:normal!important}
+ #modal .modal .sheet:has(>.sa2>.nav button[onclick*="sa2Tab"])>.sa2>.top{padding-right:48px}
+ #modal .modal .sheet:has(>.sa2>.nav button[onclick*="sa2Tab"])>.sa2>.posnet-brief{display:grid!important;grid-template-columns:minmax(0,1fr)!important}
+ #modal .modal .sheet:has(>.sa2>.nav button[onclick*="sa2Tab"])>.sa2>.nav{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;width:100%!important;overflow:visible!important;gap:5px!important}
+ #modal .modal .sheet:has(>.sa2>.nav button[onclick*="sa2Tab"])>.sa2>.nav button{width:100%!important;min-width:0!important;white-space:normal!important;overflow-wrap:normal!important;word-break:normal!important;font-size:clamp(11px,3.3vw,14px)!important;min-height:44px!important;padding:6px 2px!important}
+ #modal .modal .sheet:has(>.sa2>.nav button[onclick*="sa2Tab"])>.sa2 label.invoice{display:grid!important;grid-template-columns:22px minmax(0,1fr) max-content!important;gap:7px!important;width:100%!important;min-width:0!important;padding:10px 8px!important}
+ #modal .modal .sheet:has(>.sa2>.nav button[onclick*="sa2Tab"])>.sa2 label.invoice.done{grid-template-columns:minmax(0,1fr) max-content!important}
+ #modal .modal .sheet:has(>.sa2>.nav button[onclick*="sa2Tab"])>.sa2 label.invoice>span:first-of-type{min-width:0}
+ #modal .modal .sheet:has(>.sa2>.nav button[onclick*="sa2Tab"])>.sa2 label.invoice>span>b{display:block;white-space:nowrap!important;word-break:normal!important;overflow-wrap:normal!important;font-size:clamp(12px,3.5vw,15px)!important}
+ #modal .modal .sheet:has(>.sa2>.nav button[onclick*="sa2Tab"])>.sa2 label.invoice :is(.meta,.invoice-value,.invoice-value strong){min-width:0!important;white-space:nowrap!important;word-break:normal!important;overflow-wrap:normal!important}
+ #modal .modal .sheet:has(>.sa2>.nav button[onclick*="sa2Tab"])>.sa2 label.invoice .invoice-value strong{font-size:clamp(12px,3.5vw,15px)!important}
+ #modal .modal .sheet:has(>.sa2>.nav button[onclick*="sa2Tab"])>.sa2 .movhead{min-width:0;flex-wrap:wrap;gap:4px 10px}
+ #modal .modal .sheet:has(>.sa2>.nav button[onclick*="sa2Tab"])>.sa2 .movhead>b{white-space:nowrap;margin-left:auto}
+}
 </style>
 </head>
 <body>
