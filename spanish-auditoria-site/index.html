@@ -1018,46 +1018,27 @@ window.spanPOSLive=spanPOSLive;
   const button=document.createElement('button');button.type='button';button.className='primary pos-owner-entry';button.textContent='POS en vivo';(app.querySelector('main.wrap')||app).prepend(button);
   const dialog=document.createElement('dialog');dialog.className='pos-owner-dialog';app.append(dialog);
   const close=document.createElement('button');close.type='button';close.textContent='Cerrar';dialog.append(close);
-  const form=document.createElement('form');const label=document.createElement('label');label.textContent='Clave privada del titular';
-  const input=document.createElement('input');input.type='password';input.required=true;input.autocomplete='off';input.minLength=43;input.maxLength=128;label.append(input);
-  const submit=document.createElement('button');submit.type='submit';submit.textContent='Ver POS';form.append(label,submit);dialog.append(form);
   const contents=document.createElement('div');dialog.append(contents);
-  const enroll=document.createElement('button');enroll.type='button';enroll.textContent='Generar clave en esta PC';dialog.append(enroll);
-  const enrollment=document.createElement('section');enrollment.hidden=true;dialog.append(enrollment);
-  let pairingGeneration=0;
-  enroll.addEventListener('click',async()=>{
-   if(!dialog.open||!TOKEN_OK.test(tok)||!globalThis.isSecureContext||!globalThis.crypto?.subtle)return;
-   const generation=++pairingGeneration, currentSession=tok;
-   const random=crypto.getRandomValues(new Uint8Array(32));
-   const secret=btoa(String.fromCharCode(...random)).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
-   const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(secret)));
-   if(generation!==pairingGeneration||!dialog.open||tok!==currentSession)return;
-   const verifier=Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('');
-   const note=document.createElement('p');note.textContent='Guardá esta clave en tu gestor de contraseñas. No me la mandes ni la pegues en un enlace. Compartí solo el código de vinculación de abajo.';
-   const key=document.createElement('input');key.type='password';key.readOnly=true;key.value=secret;key.autocomplete='off';key.setAttribute('aria-label','Clave privada, no compartir');
-   const reveal=document.createElement('button');reveal.type='button';reveal.textContent='Mostrar clave privada';reveal.onclick=()=>{const show=key.type==='password';key.type=show?'text':'password';reveal.textContent=show?'Ocultar clave privada':'Mostrar clave privada';};
-   const label=document.createElement('label');label.textContent='Código de vinculación para compartir';const code=document.createElement('input');code.readOnly=true;code.value=verifier;label.append(code);
-   const copy=document.createElement('button');copy.type='button';copy.textContent='Copiar código de vinculación';copy.onclick=async()=>{try{await navigator.clipboard.writeText(verifier);copy.textContent='Código copiado';}catch{code.select();}};
-   enrollment.replaceChildren(note,key,reveal,label,copy);enrollment.hidden=false;
-  });
-  let owner='',session='',panel=null; const reset=()=>{panel?.stop();panel=null;owner='';session='';input.value='';form.hidden=false;pairingGeneration++;enrollment.replaceChildren();enrollment.hidden=true;};
-  close.addEventListener('click',()=>dialog.close());dialog.addEventListener('close',reset);
-  button.addEventListener('click',()=>{if(!app.classList.contains('hide')&&TOKEN_OK.test(tok)&&!dialog.open)dialog.showModal()});
-  let openedForSession='';
-  const syncVisibility=()=>{if(app.classList.contains('hide')){if(dialog.open)dialog.close();openedForSession='';return;}if(TOKEN_OK.test(tok)&&openedForSession!==tok){openedForSession=tok;if(!dialog.open)dialog.showModal();}};
-  new MutationObserver(syncVisibility).observe(app,{attributes:true,attributeFilter:['class']});
-  syncVisibility();
-  form.onsubmit=(event)=>{
-   event.preventDefault();owner=input.value;input.value='';session=tok;form.hidden=true;
+  let session='',panel=null;
+  const reset=()=>{panel?.stop();panel=null;session='';contents.replaceChildren();};
+  const open=()=>{
+   if(app.classList.contains('hide')||!TOKEN_OK.test(tok)||dialog.open)return;
+   session=tok;dialog.showModal();
    panel=spanPOSLive(contents,async()=>{
-    if(!owner||!dialog.open||tok!==session){dialog.close();throw Object.assign(new Error(),{status:401});}
+    if(!dialog.open||tok!==session){if(dialog.open)dialog.close();throw Object.assign(new Error(),{status:401});}
     const response=await fetch(U+'/functions/v1/spanish-auditoria-pc-status/owner-live',{cache:'no-store',
-       headers:{apikey:K,'X-Audit-Session':session,'X-Pos-Owner-Read':owner},signal:AbortSignal.timeout(8000)});
-    if(!response.ok){if(response.status===401){reset();contents.textContent='No se pudo verificar el acceso.';}throw Object.assign(new Error(),{status:response.status});}
+       headers:{apikey:K,'X-Audit-Session':session},signal:AbortSignal.timeout(8000)});
+    if(!response.ok)throw Object.assign(new Error(),{status:response.status});
     return response.json();
    });
    panel.start();
   };
+  close.addEventListener('click',()=>dialog.close());dialog.addEventListener('close',reset);
+  button.addEventListener('click',open);
+  let openedForSession='';
+  const syncVisibility=()=>{if(app.classList.contains('hide')||!TOKEN_OK.test(tok)){if(dialog.open)dialog.close();openedForSession='';return;}if(openedForSession!==tok){openedForSession=tok;if(dialog.open)dialog.close();open();}};
+  new MutationObserver(syncVisibility).observe(app,{attributes:true,attributeFilter:['class']});
+  syncVisibility();
  };
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',install,{once:true});else install();
 })();
