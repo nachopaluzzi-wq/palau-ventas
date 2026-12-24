@@ -478,7 +478,14 @@ body #app :is(#closes,#recent) [data-sa-cash-sign="neutral"] {color:#485a78!impo
 .pos-live-tile{min-width:0;border:1px solid;border-radius:6px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;line-height:1.04;font-size:clamp(.69rem,1.35vw,.94rem);white-space:normal;overflow-wrap:anywhere}
 .pos-live-tile small{display:block;margin-top:.2rem}.pos-live-channel{display:grid;gap:.4rem;grid-template-columns:repeat(auto-fit,minmax(100px,1fr))}
 .pos-live-channel .pos-live-tile{min-height:3.2rem;padding:.4rem}
-.pos-live-free{background:#dbeafe;color:#1e3a8a}.pos-live-ready{background:#dcfce7;color:#14532d}.pos-live-open{background:#fef9c3;color:#713f12}.pos-live-pending{background:#fee2e2;color:#7f1d1d}.pos-live-unknown{background:#f8fafc;color:#475569}
+body #app .pos-owner-dialog :is(button.pos-live-tile,.pos-live-legend span).pos-live-free{background:#1d4ed8!important;color:#fff!important;border-color:#1e40af!important;box-shadow:none!important}
+body #app .pos-owner-dialog :is(button.pos-live-tile,.pos-live-legend span).pos-live-pending{background:#b91c1c!important;color:#fff!important;border-color:#991b1b!important;box-shadow:none!important}
+body #app .pos-owner-dialog :is(button.pos-live-tile,.pos-live-legend span).pos-live-prep{background:#fbbf24!important;color:#422006!important;border-color:#b45309!important;box-shadow:none!important}
+body #app .pos-owner-dialog :is(button.pos-live-tile,.pos-live-legend span).pos-live-open{background:#15803d!important;color:#fff!important;border-color:#166534!important;box-shadow:none!important}
+body #app .pos-owner-dialog :is(button.pos-live-tile,.pos-live-legend span).pos-live-ready{background:#15803d!important;color:#fff!important;border-color:#166534!important;box-shadow:none!important}
+body #app .pos-owner-dialog :is(button.pos-live-tile,.pos-live-legend span).pos-live-unknown{background:#e5e7eb!important;color:#374151!important;border-color:#9ca3af!important;box-shadow:none!important}
+body #app .pos-owner-dialog button.pos-live-tile :is(strong,small,span){color:inherit!important}
+body #app .pos-owner-dialog button.pos-live-tile[aria-pressed=true]{outline:2px solid #111827!important;outline-offset:-3px!important}
 .pos-live-event-group h3{margin:.85rem 0 .35rem}.pos-live-event-group .pos-live-alert{color:#9a3412}
 
 /* Owner mobile v4: centered viewport, no horizontal scroll, compact live KPIs. */
@@ -953,7 +960,7 @@ function spanPOSLive(root, load) {
   const group=r=>!isItem(r)?3:!Number.isInteger(r.age)||r.age<0?2:r.age>600?0:1;
   const money=c=>Number.isSafeInteger(c)?new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS',maximumFractionDigits:0,minimumFractionDigits:0}).format(c/100):'—';
   let selected=null;
-  const state=(row,d)=>!row?last?.live&&d&&!d.open_truncated?['Libre','free']:['Sin dato actual','unknown']:row.state==='READY'?['Listo','ready']:row.state==='PENDING'?['Pendiente','pending']:row.state==='IN_KITCHEN'?['En cocina','open']:['Abierta','open'];
+  const state=(row,d)=>!row?last?.live&&d&&!d.open_truncated?['Libre','free']:['Sin dato actual','unknown']:row.state==='READY'?['Listo','ready']:row.state==='PENDING'?['Pendiente','pending']:row.state==='IN_KITCHEN'?['En cocina','prep']:['Ocupada','open'];
   const abbreviated=name=>name.replace(/^Mesa\s+(\d+)$/i,'M $1').replace(/^(\d+) - Vidriera$/i,'V $1').replace(/^(\d+) - Fuera$/i,'F $1').replace(/^(\d+) - Barra$/i,'Bar $1');
   function tile(label,row,d,compact=false){
     const [caption,style]=state(row,d),node=el('button',null,'pos-live-tile pos-live-'+style);
@@ -1000,7 +1007,7 @@ function spanPOSLive(root, load) {
       map.style.aspectRatio=width+' / '+height;
       for(const x of placed){const n=fromLayout(x,true);n.style.left=(100*(x[1]-left)/width)+'%';n.style.top=(100*(x[2]-top)/height)+'%';n.style.width=(100*x[3]/width)+'%';n.style.height=(100*x[4]/height)+'%';map.append(n);}
       scroller.append(map);wrap.append(scroller);
-      const legend=el('div',null,'pos-live-legend');for(const [label,style] of [['Libre','free'],['Pendiente','pending'],['En cocina','open'],['Listo','ready']])legend.append(el('span',label,'pos-live-'+style));wrap.append(legend);
+      const legend=el('div',null,'pos-live-legend');for(const [label,style] of [['Libre','free'],['Pendiente','pending'],['En cocina','prep'],['Ocupada / Lista','open'],['Sin dato','unknown']])legend.append(el('span',label,'pos-live-'+style));wrap.append(legend);
     }
     const channels=layout.filter(x=>isChannel(x)&&((x[3]>0&&x[4]>0)||x[0]==='MEFA / Rafa'||byName.has(x[0])));
     if(channels.length){wrap.append(el('h3','Canales'));const area=el('div',null,'pos-live-channel');for(const x of channels)area.append(fromLayout(x,false));wrap.append(area);}
