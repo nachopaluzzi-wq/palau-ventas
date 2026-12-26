@@ -466,7 +466,8 @@ body #app :is(#closes,#recent) [data-sa-cash-sign="negative"] {color:#a51e2b!imp
 body #app :is(#closes,#recent) [data-sa-cash-sign="neutral"] {color:#485a78!important}
 </style>
 <style id="sa-pos-owner-style">
-#app .pos-owner-entry{display:inline-flex;align-items:center;min-height:42px;margin:0 0 14px;padding:7px 16px;font-weight:750;}
+#app .pos-owner-entry{display:flex;align-items:center;justify-content:center;max-width:100%;min-height:44px;margin:0 0 12px;padding:8px 16px;font-weight:750;}
+#app .pos-owner-entry[hidden]{display:none!important}
 
 #posLiveRoot{min-width:0;max-width:100%;overflow-wrap:anywhere}.pos-live-actions{display:flex;flex-wrap:wrap;gap:.45rem;margin-bottom:.65rem}.pos-live-actions button[aria-pressed=true]{font-weight:700;outline:2px solid currentColor;outline-offset:-2px}.pos-live-cards{display:grid;gap:.45rem;grid-template-columns:minmax(0,1fr)}.pos-live-card{padding:.65rem;border:1px solid #cbd5e1;border-radius:.6rem;min-width:0}.pos-live-card small{display:block;margin-top:.2rem}.pos-live-alert{font-weight:700;color:#9a4211}.pos-live-status{font-size:.87rem}
 .pos-owner-dialog{width:min(94vw,740px);max-width:94vw;max-height:85dvh;padding:16px;border:0;border-radius:12px}
@@ -946,7 +947,7 @@ body #app .pos-owner-dialog button.pos-live-tile[aria-pressed=true]{outline:2px 
 })();
 </script>
 <script id="sa-pos-owner-mount">
-if(new URLSearchParams(location.search).get('pos-owner')==='1') addEventListener('DOMContentLoaded',()=>{
+addEventListener('DOMContentLoaded',()=>{
 /* Pantalla de solo lectura; el servidor vuelve a validar ADMIN en cada GET. */
 function spanPOSLive(root, load) {
   let last=null,pending=false,timer=null,generation=0,tab='open';
@@ -1075,12 +1076,14 @@ function spanPOSLive(root, load) {
 if(typeof module!=='undefined')module.exports=spanPOSLive;
 
 window.spanPOSLive=spanPOSLive;
-/* Append after the current Render runtime and panel.js; opt-in entry URL ?pos-owner=1. */
+/* Entrada permanente para administración; enlace anterior abre el tablero automáticamente. */
 (()=>{
- if(new URLSearchParams(location.search).get('pos-owner')!=='1'||FICHAJE_MODE)return;
+ if(FICHAJE_MODE)return;
+ const autoOpen=new URLSearchParams(location.search).get('pos-owner')==='1';
  const install=()=>{
   const app=document.getElementById('app');if(!app)return;
-  const button=document.createElement('button');button.type='button';button.className='primary pos-owner-entry';button.textContent='POS en vivo';(app.querySelector('main.wrap')||app).prepend(button);
+  if(document.getElementById('posOwnerEntry'))return;
+  const button=document.createElement('button');button.type='button';button.id='posOwnerEntry';button.className='primary pos-owner-entry';button.textContent='Mesas en vivo';button.setAttribute('aria-haspopup','dialog');button.hidden=true;(app.querySelector('main.wrap')||app).prepend(button);
   const dialog=document.createElement('dialog');dialog.className='pos-owner-dialog';app.append(dialog);
   const close=document.createElement('button');close.type='button';close.textContent='Cerrar';dialog.append(close);
   const contents=document.createElement('div');dialog.append(contents);
@@ -1101,7 +1104,12 @@ window.spanPOSLive=spanPOSLive;
   close.addEventListener('click',()=>dialog.close());dialog.addEventListener('close',reset);
   button.addEventListener('click',open);
   let openedForSession='';
-  const syncVisibility=()=>{if(app.classList.contains('hide')||!TOKEN_OK.test(tok)){if(dialog.open)dialog.close();openedForSession='';return;}if(openedForSession!==tok){openedForSession=tok;if(dialog.open)dialog.close();open();}};
+  const syncVisibility=()=>{
+   const authenticated=!app.classList.contains('hide')&&TOKEN_OK.test(tok);
+   button.hidden=!authenticated;
+   if(!authenticated){if(dialog.open)dialog.close();openedForSession='';return;}
+   if(autoOpen&&openedForSession!==tok){openedForSession=tok;if(dialog.open)dialog.close();open();}
+  };
   new MutationObserver(syncVisibility).observe(app,{attributes:true,attributeFilter:['class']});
   syncVisibility();
  };
