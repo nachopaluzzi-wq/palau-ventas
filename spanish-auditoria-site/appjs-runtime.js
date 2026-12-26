@@ -951,19 +951,20 @@ function renderCloses(){
  recent.innerHTML=lines.length?hdr+lines.slice(0,5).join('')+'</table>':'<div class="empty">Sin cierres.</div>';
 }
 function dashboard(){
- let mo=((from?.value&&from.value.slice(0,7))||(cls.some(x=>x.operational_date.startsWith(localISODate().slice(0,7)))?localISODate().slice(0,7):(cls[0]?.operational_date||localISODate()).slice(0,7))),
-     cm=cls.filter(x=>x.operational_date.startsWith(mo)),
-     hm=hist.filter(x=>x.sale_date.startsWith(mo)),
-     v=cm.reduce((a,x)=>a+Number(x.total_sales||0),0),
-     inv=cm.reduce((a,x)=>a+ +x.total_to_invoice,0)+cierreImported.filter(j=>j.operational_day.startsWith(mo)&&!cm.some(c=>c.operational_date===j.operational_day)).reduce((a,j)=>a+Number(j.summary_total_to_invoice_cents||0)/100,0),
-     p=cls.filter(x=>x.status==='PENDIENTE_CONCILIACION'&&effectiveDiff(x)<-.009).length,
-     supplierDebt=sups.reduce((tot,s)=>{let b=bal(s.id);return tot+(b>0?b:0)},0);
- kpis.innerHTML=[
-  ['Total general del mes (incluye propinas)',money(v)],
-  ['A facturar',money(descontarYaFacturado(inv,mo+'-01',mo+'-'+String(new Date(Number(mo.slice(0,4)),Number(mo.slice(5,7)),0).getDate()).padStart(2,'0')))],
-  ['Diferencias pendientes',p],
-  ['Saldo proveedores',money(supplierDebt)]
- ].map((x,i)=>'<div class="card kpi" role="button" tabindex="0" data-nav="'+(['caja','iva','caja','proveedores'][i])+'" aria-label="Abrir '+x[0]+'"><span class="muted small">'+x[0]+'</span><b>'+x[1]+'</b><span class="kpi-link">Ver detalle →</span></div>').join('')
+ const now=localISODate(),mo=(from?.value?.slice(0,7)|| (cls.some(x=>x.operational_date.startsWith(now.slice(0,7)))?now.slice(0,7):(cls[0]?.operational_date||now).slice(0,7)));
+ const cm=cls.filter(x=>x.operational_date.startsWith(mo));
+ const last=cm.map(x=>x.operational_date).sort().at(-1);
+ const gross=cm.reduce((a,c)=>a+(auditClosePosComparison(c,auditCloseFindPos(c)).gross??0),0);
+ const inv=cm.reduce((a,c)=>a+Number(c.total_to_invoice||0),0)+cierreImported.filter(j=>j.operational_day.startsWith(mo)&&!cm.some(c=>c.operational_date===j.operational_day)).reduce((a,j)=>a+Number(j.summary_total_to_invoice_cents||0)/100,0);
+ const ending=mo+'-'+String(new Date(Number(mo.slice(0,4)),Number(mo.slice(5,7)),0).getDate()).padStart(2,'0');
+ const pending=cls.filter(x=>x.status==='PENDIENTE_CONCILIACION'&&effectiveDiff(x)<-.009).length;
+ const card=(label,value,sub,nav)=>'<div class="card kpi" style="min-width:0;min-height:0;padding:12px" role="button" tabindex="0" data-nav="'+nav+'" aria-label="Abrir '+esc(label)+'"><span class="muted small">'+esc(label)+'</span><b style="font-size:clamp(18px,5vw,25px);overflow-wrap:anywhere">'+esc(value)+'</b><span class="kpi-link">'+esc(sub)+' · Ver detalle →</span></div>';
+ kpis.style.gridTemplateColumns='repeat(auto-fit,minmax(min(100%,155px),1fr))';
+ kpis.innerHTML='<div style="grid-column:1/-1;margin-top:8px"><b>Ventas del mes · '+esc(mo.split('-').reverse().join('/'))+'</b><div class="small muted">'+(last?'Último cierre: '+esc(fmt(last))+' · '+cm.length+' días cerrados':'Sin cierres del mes')+'</div></div>'+
+ card('Total cobrado',cm.length?money(gross):'Sin datos','Incluye propinas; solo cierres','caja')+
+ card('Pendiente de facturar',cm.length||inv>0?money(descontarYaFacturado(inv,mo+'-01',ending)):'Sin datos','Del mes, según registro de IVA','iva')+
+ '<div style="grid-column:1/-1;margin-top:4px"><b>Control de caja</b><div class="small muted">Revisiones pendientes de cualquier fecha</div></div>'+
+ card('Cierres con faltante pendiente',String(pending),'Cantidad de cierres, no importe','caja');
 }
 
 function closeForm(){
@@ -5666,7 +5667,7 @@ function spanishSimpleHome(){
  if(!center)return;
  let finance=document.getElementById('spanishFinance');
  if(!finance){
-  finance=document.createElement('details');finance.id='spanishFinance';
+  finance=document.createElement('details');finance.id='spanishFinance';finance.open=true;
   const t=document.createElement('summary');t.textContent='Resumen financiero';finance.appendChild(t);
   center.insertAdjacentElement('afterend',finance)
  }
@@ -5687,13 +5688,12 @@ function miDiaEnsure(){
  if(box)return box;
  if(!document.getElementById('spanishMiDiaStyle')){
   const css=document.createElement('style');css.id='spanishMiDiaStyle';
-  css.textContent='.mi-dia{margin:14px 0 18px;border:1px solid #dbe3ea;border-radius:15px;background:#fff;padding:14px}.mi-dia-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}.mi-dia-title{font-weight:800;font-size:20px;line-height:1.2}.mi-dia-sub{font-size:12px;color:#64748b;margin-top:4px}.mi-dia-refresh{min-width:90px;min-height:38px}.mi-dia-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.mi-dia-card{border:1px solid #e2e8f0;border-radius:12px;padding:12px;background:#f8fafc;min-width:0}.mi-dia-card b{font-size:18px;display:block;line-height:1.35;margin:5px 0 2px}.mi-dia-card span{font-size:12px;color:#475569}.mi-dia-section{border-top:1px solid #e2e8f0;padding-top:12px;margin-top:13px}.mi-dia-section h3{font-size:15px;margin:0 0 6px}.mi-dia-line{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid #edf2f7}.mi-dia-line:last-child{border-bottom:0}.mi-dia-line .left{min-width:0;overflow-wrap:anywhere;font-size:13px}.mi-dia-line .right{white-space:nowrap;font-size:13px;font-weight:700}.mi-dia-muted{font-size:12px;color:#64748b}.mi-dia-link{margin-top:9px;min-height:40px;display:inline-flex;align-items:center;justify-content:center;font-weight:700;width:100%}.mi-dia-good{color:#166534}.mi-dia-warn{color:#92400e}.mi-dia-alert{background:#fff7ed;border:1px solid #fed7aa;padding:10px;border-radius:10px;font-size:12px;margin-top:10px}@media(min-width:720px){.mi-dia-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.mi-dia{padding:18px}}';
+  css.textContent='.mi-dia{margin:14px 0 18px;border:1px solid #dbe3ea;border-radius:15px;background:#fff;padding:14px}.mi-dia-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}.mi-dia-title{font-weight:800;font-size:20px;line-height:1.2}.mi-dia-sub{font-size:12px;color:#64748b;margin-top:4px}.mi-dia-refresh{min-width:90px;min-height:38px}.mi-dia-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.mi-dia-card{border:1px solid #e2e8f0;border-radius:12px;padding:12px;background:#f8fafc;min-width:0}.mi-dia-card b{font-size:clamp(16px,4.5vw,18px);display:block;line-height:1.35;margin:5px 0 2px;overflow-wrap:anywhere}.mi-dia-card span{font-size:12px;color:#475569}.mi-dia-section{border-top:1px solid #e2e8f0;padding-top:12px;margin-top:13px}.mi-dia-section h3{font-size:15px;margin:0 0 6px}.mi-dia-line{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid #edf2f7}.mi-dia-line:last-child{border-bottom:0}.mi-dia-line .left{min-width:0;overflow-wrap:anywhere;font-size:13px}.mi-dia-line .right{white-space:nowrap;font-size:13px;font-weight:700}.mi-dia-muted{font-size:12px;color:#64748b}.mi-dia-link{margin-top:9px;min-height:40px;display:inline-flex;align-items:center;justify-content:center;font-weight:700;width:100%}.mi-dia-good{color:#166534}.mi-dia-warn{color:#92400e}.mi-dia-alert{background:#fff7ed;border:1px solid #fed7aa;padding:10px;border-radius:10px;font-size:12px;margin-top:10px}@media(max-width:360px){.mi-dia-grid{grid-template-columns:1fr}.mi-dia-head{flex-wrap:wrap}}@media(min-width:720px){.mi-dia-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.mi-dia{padding:18px}}';
   document.head.appendChild(css);
  }
  box=document.createElement('div');box.id='spanishMiDia';box.className='mi-dia';
- box.innerHTML='<div class="mi-dia-head"><div><div class="mi-dia-title">Mi día</div><div class="mi-dia-sub">Pagos, cobranzas y pendientes del negocio</div></div><button type="button" class="mi-dia-refresh" data-mi-dia="refresh">Actualizar</button></div><div id="spanishMiDiaBody" class="mi-dia-muted">Consultando las aplicaciones…</div>';
- const quick=home.querySelector('.quick-actions');
- if(quick)quick.insertAdjacentElement('afterend',box);else kpis.insertAdjacentElement('beforebegin',box);
+ box.innerHTML='<div class="mi-dia-head"><div><div class="mi-dia-title">Saldos actuales</div><div class="mi-dia-sub">Cuentas por cobrar y por pagar. No son dinero disponible.</div></div><button type="button" class="mi-dia-refresh" data-mi-dia="refresh">Actualizar</button></div><div id="spanishMiDiaBody" class="mi-dia-muted">Consultando las aplicaciones…</div>';
+ const finance=document.getElementById('spanishFinance');if(finance)finance.appendChild(box);else kpis.insertAdjacentElement('afterend',box);
  box.addEventListener('click',function(ev){
   const button=ev.target.closest('button[data-mi-dia]');
   if(!button||!box.contains(button))return;
@@ -5718,30 +5718,35 @@ function miDiaList(items,make,empty){
 
 function miDiaRender(d){
  const node=document.getElementById('spanishMiDiaBody');if(!node)return;
- const s=d.proveedores||{},p=d.sueldos||{},c=d.clientes||{},co=d.compras||{};
- const format=v=>money(Number(v||0));
- let h='<div class="mi-dia-grid">'+
-  miDiaCard('Por cobrar · sin e-cheqs',format(c.total),String(c.count||0)+' clientes')+
-  miDiaCard('E-cheqs por acreditar',format(c.instruments_pending),String(c.instruments_count||0)+' cheques recibidos')+
-  miDiaCard('Proveedores por pagar',format(s.total),String(s.count||0)+' proveedores')+
-  miDiaCard('Liquidaciones pendientes',format(p.total),String(p.count||0)+' vencidas o de hoy')+'</div>';
- h+='<div class="mi-dia-section"><h3>Clientes por cobrar</h3>'+
-  miDiaList(c.items,x=>'<div class="mi-dia-line"><div class="left"><b>'+miDiaEsc(x.client)+'</b>'+
-   '<div class="mi-dia-muted">'+Number(x.invoice_count||0)+' factura(s) abiertas</div>'+
-   (Number(x.instruments_pending)>0?'<div class="mi-dia-muted">E-cheqs entregados, aún sin acreditar: <b>'+miDiaEsc(format(x.instruments_pending))+'</b></div>':'')+
-   '</div><div class="right">'+miDiaEsc(format(x.balance))+'</div></div>',
-   'No hay importes pendientes de recibir registrados.')+
-  '</div>';
- if((s.count||0)||(p.count||0)){
-  h+='<details class="mi-dia-section"><summary style="cursor:pointer;font-weight:700;padding:8px 0">Ver proveedores y liquidaciones</summary>'+
-   miDiaList(s.items,x=>'<div class="mi-dia-line"><span>'+miDiaEsc(x.name)+'</span><b>'+miDiaEsc(format(x.balance))+'</b></div>','Sin saldos de proveedores.')+
-
-   miDiaList(p.items,x=>'<div class="mi-dia-line"><span>'+miDiaEsc(x.name)+'</span><b>'+miDiaEsc(format(x.amount))+'</b></div>','Sin liquidaciones vencidas.')+
-   '</details>';
- }
- h+='<div class="mi-dia-muted" style="margin-top:10px">Valores de Remitos Spanish. Los e-cheqs pendientes NO se contabilizan como dinero acreditado. Actualizado: '+miDiaEsc(new Date(d.as_of||Date.now()).toLocaleString('es-AR'))+'</div>';
+ const s=d.proveedores||{},p=d.sueldos||{},c=d.clientes||{},integration=d.integracion||{};
+ const format=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?'Sin dato':money(Number(v));
+ const count=(v,label)=>v===null||v===undefined?'Sin dato':String(v)+' '+label;
+ const stamp=t=>t&&Number.isFinite(Date.parse(t))?new Date(t).toLocaleString('es-AR',{timeZone:'America/Argentina/Buenos_Aires'}):'Sin fecha';
+ const remKnown=integration.remitos_status==='OK'&&!!integration.remitos_fecha, remFresh=remKnown&&integration.remitos_actualizados===true;
+ const clientValue=v=>remKnown?format(v):'Sin datos';
+ const line=(name,value,desc)=>'<div class="mi-dia-line"><div class="left"><b>'+miDiaEsc(name)+'</b>'+(desc?'<div class="mi-dia-muted">'+miDiaEsc(desc)+'</div>':'')+'</div><div class="right">'+miDiaEsc(value)+'</div></div>';
+ const listed=(items,make,empty,button)=>miDiaList(items,make,empty)+(items?.length>4?'<div class="mi-dia-muted">Mostrando 4 de '+items.length+' en este resumen.</div>':'')+button;
+ const btn=(type,label)=>'<button type="button" class="mi-dia-link" data-mi-dia="'+type+'">'+label+'</button>';
+ const section=(heading,body)=>'<details class="mi-dia-section"><summary style="cursor:pointer;font-weight:700;padding:8px 0">'+heading+'</summary>'+body+'</details>';
+ let h='<div class="mi-dia-section" style="border:0;margin-top:0;padding-top:0"><h3>Dinero por recibir</h3>'+
+ '<div class="mi-dia-muted">Remitos Spanish · '+(remFresh?'Actualizado: ':remKnown?'Último registro (desactualizado): ':'Sin datos confirmados · ')+miDiaEsc(stamp(integration.remitos_fecha))+'</div>'+
+ '<div class="mi-dia-grid" style="margin-top:8px">'+
+ miDiaCard('Por cobrar a clientes',clientValue(c.total),'Sin incluir cheques ya entregados')+
+ miDiaCard('Cheques por acreditar',clientValue(c.instruments_pending),remKnown?count(c.instruments_count,'cheques recibidos'):'No disponible')+'</div>';
+ if(remKnown){
+  h+='<details class="mi-dia-section"><summary style="cursor:pointer;font-weight:700;padding:8px 0">Ver clientes</summary>'+
+  listed(c.items,x=>line(x.client,format(x.balance),Number(x.invoice_count||0)+' factura(s) abierta(s)'+(Number(x.instruments_pending||0)>0?' · cheques por acreditar: '+format(x.instruments_pending):'')),'No hay saldos registrados.',btn('remitos','Abrir Remitos'))+'</details>';
+ }else h+=btn('remitos','Consultar en Remitos');
+ h+='</div><div class="mi-dia-section"><h3>Dinero por pagar</h3>'+
+ '<div class="mi-dia-grid">'+
+ miDiaCard('Proveedores',format(s.total),count(s.count,'proveedores con saldo'))+
+ miDiaCard('Liquidaciones',format(p.total),count(p.count,'liquidaciones de hoy o vencidas'))+'</div>'+
+ section('Ver proveedores',listed(s.items,x=>line(x.name,format(x.balance),''),'Sin saldos registrados.',btn('proveedores','Abrir Proveedores')))+
+ section('Ver liquidaciones',listed(p.items,x=>line(x.name,format(x.amount),x.date?'Pago previsto: '+x.date:''),'Sin liquidaciones exigibles registradas.',btn('sueldos','Abrir Liquidaciones')))+
+ '</div><div class="mi-dia-muted" style="margin-top:10px">Saldos registrados; no representan el efectivo disponible. Auditoría: '+miDiaEsc(stamp(d.as_of))+'.</div>';
  node.innerHTML=h;
 }
+
 async function miDiaLoad(){
  if(FICHAJE_MODE||miDiaBusy||!TOKEN_OK.test(tok))return;
  const box=miDiaEnsure();if(!box)return;
@@ -5755,7 +5760,7 @@ async function miDiaLoad(){
   miDiaRender(data);miDiaLastRead=Date.now();
  }catch(e){
   const node=document.getElementById('spanishMiDiaBody');
-  if(node)node.innerHTML='<div class="mi-dia-alert">No pudimos actualizar los pendientes. Los módulos existentes siguen disponibles. '+miDiaEsc(e.message||String(e))+'</div>';
+  if(node)node.innerHTML='<div class="mi-dia-alert">No pudimos actualizar los saldos. '+miDiaEsc(e.message||String(e))+'</div><div class="mi-dia-section"><button type="button" class="mi-dia-link" data-mi-dia="proveedores">Abrir Proveedores</button><button type="button" class="mi-dia-link" data-mi-dia="sueldos">Abrir Liquidaciones</button><button type="button" class="mi-dia-link" data-mi-dia="remitos">Abrir Remitos</button></div>';
  }finally{miDiaBusy=false;if(btn)btn.disabled=false}
 }
 
