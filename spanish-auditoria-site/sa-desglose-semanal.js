@@ -98,6 +98,35 @@
     }
     return ['neutral',shift?'Franco':'Sin agenda'];
   }
+  // Evidence from completed punches, not an assumed/automatic closure.
+  // The payroll totals remain the authoritative stored amounts; the detail is read-only.
+  function calendarExtraTrace(r,marks,shift,ov){
+    if(absent(ov))return {raw:0,rounded:0,review:false};
+    if(!marks.length)return {raw:0,rounded:0,review:false};
+    const valid=marks.filter(t=>complete(t)&&!auto(t)&&['EMPLOYEE','ADMIN'].includes(t.close_source)&&
+      ['AUTO_OK','AUTO_NO_EXTRA','APPROVED','NO_SCHEDULE'].includes(t.review_status)&&
+      !/^(ASSUMED|DUPLICATE_PUNCH_VOID|MISSING_CLOCK_OUT)/.test(String(t.anomaly_code||'')));
+    if(valid.length!==marks.length||!valid.length)return {raw:null,rounded:null,review:true};
+    let intervals=valid.map(t=>[Date.parse(t.clock_in_at),Date.parse(t.clock_out_at)]).sort((a,b)=>a[0]-b[0]), merged=[];
+    for(const part of intervals){const end=merged[merged.length-1];if(end&&part[0]<=end[1])end[1]=Math.max(end[1],part[1]);else merged.push(part.slice());}
+    let raw=0, plan='';
+    if(shift?.active){
+      const changed=valid.filter(t=>t.shift_changed===true);
+      if(changed.length&&(valid.length!==1||!(changed[0].review_status==='APPROVED'||ov?.status==='REPLACEMENT')))return {raw:null,rounded:null,review:true};
+      const st=String(shift.work_start||'').slice(0,5),en=String(shift.work_end||'').slice(0,5);
+      const a=changed.length?Date.parse(changed[0].scheduled_start_at):Date.parse(r.d+'T'+st+':00-03:00');
+      const b=changed.length?Date.parse(changed[0].scheduled_end_at):Date.parse((en<st?move(r.d,1):r.d)+'T'+en+':00-03:00');
+      if(!Number.isFinite(a)||!Number.isFinite(b)||b<=a)return {raw:null,rounded:null,review:true};
+      plan=time(new Date(a).toISOString())+'–'+time(new Date(b).toISOString());
+      let ms=0;
+      if(merged[0][0]<=a-3600000)for(const [i,o] of merged)ms+=Math.max(0,Math.min(o,a)-i);
+      if(merged[merged.length-1][1]>b+900000)for(const [i,o] of merged)ms+=Math.max(0,o-Math.max(i,b));
+      raw=Math.floor(ms/60000);
+    }else if(ov?.status==='EXTRA_DAY')raw=Math.floor(merged.reduce((sum,[i,o])=>sum+o-i,0)/60000);
+    else if(ov?.status==='REPLACEMENT')raw=0;
+    else return {raw:null,rounded:null,review:true};
+    return {raw,rounded:raw<15?0:Math.floor((raw+15)/30)*30,review:raw>480,plan};
+  }
   function models(w,ctx={}){
     const now=ctx.now??Date.now(),today=dates.format(new Date(now));
     const roster=(ctx.shifts||ss()).filter(s=>s.employee_id===w.employee_id);
@@ -139,7 +168,8 @@
       const actual=marks.filter(t=>!auto(t));
       const mark=actual.length===1&&validClose(actual[0])&&!absent(ov)?actual[0]:null;
       const rawExtra=mark&&!projection?mins(mark.overtime_minutes):0;
-      const dayExtra=r.d>='2026-12-05'?(rawExtra>15?Math.floor((rawExtra+15)/30)*30:0):rawExtra;
+      const trace=calendar?calendarExtraTrace(r,marks,shift,ov):null;
+      const dayExtra=trace?trace.rounded||0:r.d>='2026-12-05'?(rawExtra>15?Math.floor((rawExtra+15)/30)*30:0):rawExtra;
       const safe=actual.filter(complete);
       const accepted=(tone==='green'||tone==='blue')&&!absent(ov);
       const credited=!projection&&(accepted||label==='Fichó en franco')&&!r.prior?safe.filter(t=>t.review_status!=='REJECTED'&&(good(t)||corrected(t))).reduce((sum,t)=>sum+mins(t.worked_minutes??((Date.parse(t.clock_out_at)-Date.parse(t.clock_in_at))/60000)),0):0;
@@ -159,7 +189,8 @@
         }
       }
       if(!when)when='';
-      return {...r,tone,label,when,hours,dayExtra,paidExtra,simulated,projection,provisionalFriday,credited,due,advanceDue,planned:planned(r.d,shift),editable:!(w.status==='PAID'||w.source_mode==='LEGACY_CONFIRM')&&r.d<=today};
+      const actualWhen=marks.map(t=>{const a=time(t.clock_in_at),b=time(t.clock_out_at);return a||b?(a||'—')+'–'+(b||'—')+(b&&dates.format(new Date(t.clock_out_at))!==r.d?' +1':''):'';}).filter(Boolean).join(' · ');
+      return {...r,tone,label,when,hours,dayExtra,paidExtra,trace,actualWhen,simulated,projection,provisionalFriday,credited,due,advanceDue,planned:planned(r.d,shift),editable:!(w.status==='PAID'||w.source_mode==='LEGACY_CONFIRM')&&r.d<=today};
     });
   }
   function summary(w,rows=models(w)){
@@ -176,6 +207,27 @@
     const label=typeof payrollWithoutHours==='function'&&payrollWithoutHours(w)?'Sin horas cargadas':w.status==='PAID'?'Pagado':noPin?'Habitual sin PIN':!rows.length?'Sin desglose':Number(w.unresolved_count)>0?'Revisar fichajes':left<=0?'Cubiertas':awaiting?'Semana en curso':'Faltan horas';
     const tone=label==='Cubiertas'?'green':label==='Faltan horas'||label==='Revisar fichajes'?'yellow':'neutral';
     return {regular,actual,advanced,rawMissing,left,tone,label,known:rows.length>0,noPin};
+  }
+  function calendarExtraSummary(w,rows){
+    if(w.calculation_version!=='v6-saturday-calendar'||!rows.length||w.weekday_extra_minutes==null||w.weekend_extra_minutes==null)return '';
+    const week=rows.filter(r=>!r.prior&&r.d<=move(w.period_start,4));
+    const carry=rows.filter(r=>r.prior&&r.weekendCarry);
+    const sw=mins(w.weekday_extra_minutes),sc=mins(w.weekend_extra_minutes),total=mins(w.extra_minutes);
+    const bucket=(title,list,saved)=>{
+      const raw=list.reduce((n,r)=>n+(r.trace?.raw||0),0),round=list.reduce((n,r)=>n+(r.trace?.rounded||0),0);
+      const details=list.filter(r=>r.trace?.raw>0||r.trace?.review).map(r=>{
+        const t=r.trace;
+        return '<div class="sa-extra-distribution-day"><b>'+date(r.d)+'</b><span>'+escape(r.actualWhen||'Sin cierre válido')+(t.plan?'<small>Habitual '+escape(t.plan)+'</small>':'')+'</span><strong>'+(t.raw==null?'Revisar':hrs(t.raw)+(t.review?' · Revisar':'')+'<small>'+hrs(t.rounded)+' sugeridas</small>')+'</strong></div>';
+      }).join('');
+      const uncertain=round!==saved||list.some(r=>r.trace?.review);
+      return '<div class="sa-extra-distribution-group"><div class="sa-extra-distribution-total"><b>'+title+'</b><strong>'+hrs(saved)+'</strong></div><small>'+hrs(raw)+' ('+raw+' min) detectadas en fichajes'+(uncertain?' · Revisar diferencias':'')+'</small>'+details+'</div>';
+    };
+    return '<section class="sa-extra-distribution" aria-label="Origen de horas extras"><h3>De dónde salen las horas extras</h3>'+
+      bucket('Semana actual · lunes a viernes',week,sw)+bucket('Arrastre del fin de semana anterior',carry,sc)+
+      '<div class="sa-extra-distribution-total sa-extra-distribution-grand"><b>Total sugerido por el sistema</b><strong>'+hrs(total)+'</strong></div>'+
+      '<small>Minutos reales detectados: '+(week.concat(carry).reduce((n,r)=>n+(r.trace?.raw||0),0))+' min. Total sugerido con el cálculo vigente; el arrastre no confirma que esté impago. Las extras de este fin de semana pasan a la próxima liquidación.</small>'+
+      (w.overtime_source==='MANUAL'||w.status==='PAID'?'<div class="sa-extra-distribution-total"><b>Extras '+(w.status==='PAID'?'liquidadas':'confirmadas manualmente')+'</b><strong>'+hrs(w.overtime_minutes)+'</strong></div>':'')+
+      '</section>';
   }
   function quickSummary(w){
     const noted=typeof payrollPaymentReported==='function'&&payrollPaymentReported(w);
@@ -208,6 +260,7 @@
         out.push(label+': <strong>'+hrs(base+extras)+'</strong> · '+gross+(Number(w.net_total)!==Number(w.base_amount)+Number(w.overtime_amount||0)?' · Bruto':''));
       }
     }else if(noted)out.push('Pago confirmado · Importe no informado');
+    if(w.calculation_version==='v6-saturday-calendar'&&w.weekday_extra_minutes!=null&&w.weekend_extra_minutes!=null&&suggested>0)out.push('Origen de sugeridas: '+hrs(w.weekday_extra_minutes)+' semana actual + '+hrs(w.weekend_extra_minutes)+' finde anterior');
     if(q.advanced>0&&!paid&&!noted)out.push('Base: '+hrs(q.advanced)+' simuladas según horario habitual');
     return out.map(l=>'<span>'+l+'</span>').join('');
   }
@@ -233,8 +286,8 @@
   }
   function content(w){
     const rows=models(w);
-    return '<section class="sa-week-content" aria-label="Desglose semanal"><div class="sa-pay-summary">'+quickSummary(w)+'</div>'+((typeof payrollPaymentReported==='function'&&payrollPaymentReported(w))?'':compare(w,rows))+
-      (rows.length?'<div class="sa-week-days">'+rows.map(r=>'<div class="sa-week-row sa-week-'+r.tone+(r.prior?' sa-week-prior':'')+'"><time datetime="'+r.d+'">'+date(r.d)+'</time><div class="sa-week-when">'+escape(r.prior?'':r.when)+(r.prior?'<small>Semana anterior · solo extras</small>':r.projection&&r.tone!=='neutral'?'<small>Base habitual simulada · revisar fichaje</small>':r.label==='Cambio de turno'?'<small>Reemplaza el horario habitual</small>':r.planned&&r.when!==r.planned?'<small>Habitual '+escape(r.planned)+'</small>':'')+'</div><div class="sa-week-status"><span>'+r.label+'</span>'+(!r.prior&&r.dayExtra?'<small>'+extraMin(r.dayExtra)+' extra registrada</small>':'')+(r.hours||r.paidExtra||r.advanceDue?'<b>'+escape(r.hours||(r.paidExtra?r.paidExtra+' extra':hrs(r.advanceDue)))+'</b>':'')+'</div>'+
+    return '<section class="sa-week-content" aria-label="Desglose semanal"><div class="sa-pay-summary">'+quickSummary(w)+'</div>'+calendarExtraSummary(w,rows)+((typeof payrollPaymentReported==='function'&&payrollPaymentReported(w))?'':compare(w,rows))+
+      (rows.length?'<div class="sa-week-days">'+rows.map(r=>'<div class="sa-week-row sa-week-'+r.tone+(r.prior?' sa-week-prior':'')+'"><time datetime="'+r.d+'">'+date(r.d)+'</time><div class="sa-week-when">'+escape(r.prior?r.actualWhen:r.when)+(r.prior?'<small>Semana anterior · solo extras'+(r.planned?' · Habitual '+escape(r.planned):'')+'</small>':r.projection&&r.tone!=='neutral'?'<small>Base habitual simulada · revisar fichaje</small>':r.label==='Cambio de turno'?'<small>Reemplaza el horario habitual</small>':r.planned&&r.when!==r.planned?'<small>Habitual '+escape(r.planned)+'</small>':'')+'</div><div class="sa-week-status"><span>'+r.label+'</span>'+(r.trace?.raw>0?'<small>'+extraMin(r.trace.raw)+' extra real'+(r.prior?' · arrastre':r.d>=move(w.period_start,5)?' · próxima semana':'')+'</small>':!r.trace&&!r.prior&&r.dayExtra?'<small>'+extraMin(r.dayExtra)+' extra registrada</small>':'')+(r.hours||r.paidExtra||r.advanceDue?'<b>'+escape(r.hours||(r.paidExtra?r.paidExtra+' extra':hrs(r.advanceDue)))+'</b>':'')+'</div>'+
        (r.editable?'<button class="sa-week-edit" type="button" data-sa-week-edit="'+escape(w.id)+'" data-sa-week-day="'+r.d+'" aria-label="Editar '+date(r.d)+'">Editar</button>':'')+'</div>').join('')+'</div>':'<p class="sa-week-empty">Sin detalle diario disponible para este período.</p>')+
        advanceDetail(w)+'<details class="sa-week-explain"><summary>Información</summary>Registradas incluye fichajes completos y correcciones. Simulado usa el turno habitual, no cierra el fichaje ni anticipa extras. La diferencia de horas no es el total de extras. Un fichaje en franco no confirma por sí solo una jornada extra.'+(w.period_start>='2026-12-05'?' Entrada anticipada: mínimo 1 h antes. Salida: más de 15 min después. Se redondea por día.':'')+'</details></section>';
   }
@@ -322,5 +375,5 @@
     if(dialog?.open)dialog.close();
     window.saEditAttendanceDay(id,day);
   });
-  window.saPayrollWeek={date,range,content,models,status,summary,overview,quickSummary};
+  window.saPayrollWeek={date,range,content,models,status,summary,overview,quickSummary,calendarExtraSummary,calendarExtraTrace};
 })();
