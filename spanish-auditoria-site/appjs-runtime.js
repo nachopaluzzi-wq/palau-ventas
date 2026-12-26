@@ -4108,7 +4108,8 @@ function staffShiftGroup(employeeId){
 /* Pago: clasificación administrativa, no cambia el turno de fichaje. */
 function payrollEmployeeShift(e){
  const key=String(e?.name||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('es').trim();
- if(['damian','gisel','joel','luna'].includes(key))return 'morning';
+ if(key==='damian')return 'afternoon';
+ if(['gisel','joel','luna'].includes(key))return 'morning';
  if(key==='rocio')return 'afternoon';
  return staffShiftGroup(e?.id);
 }
