@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="es-AR"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; connect-src https://pgtrdfukjkigvmsrcxlr.supabase.co; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="theme-color" content="#172a60"><meta name="apple-mobile-web-app-title" content="Spanish en vivo"><meta name="apple-mobile-web-app-capable" content="yes">
+<title>Spanish en vivo</title><link rel="icon" href="/spanish-registro-32.png"><link rel="apple-touch-icon" href="/spanish-registro-180.png">
+<link rel="manifest" href="/mesas-en-vivo.webmanifest"><style>
+#app .pos-owner-entry{display:flex;align-items:center;justify-content:center;max-width:100%;min-height:44px;margin:0 0 12px;padding:8px 16px;font-weight:750;}
+#app .pos-owner-entry[hidden]{display:none!important}
+
+#posLiveRoot{min-width:0;max-width:100%;overflow-wrap:anywhere}.pos-live-actions{display:flex;flex-wrap:wrap;gap:.45rem;margin-bottom:.65rem}.pos-live-actions button[aria-pressed=true]{font-weight:700;outline:2px solid currentColor;outline-offset:-2px}.pos-live-cards{display:grid;gap:.45rem;grid-template-columns:minmax(0,1fr)}.pos-live-card{padding:.65rem;border:1px solid #cbd5e1;border-radius:.6rem;min-width:0}.pos-live-card small{display:block;margin-top:.2rem}.pos-live-alert{font-weight:700;color:#9a4211}.pos-live-status{font-size:.87rem}
+.pos-owner-dialog{width:min(94vw,740px);max-width:94vw;max-height:85dvh;padding:16px;border:0;border-radius:12px}
+.pos-owner-dialog input{width:100%;max-width:100%}
+.pos-live-card{overflow-wrap:anywhere}
+.pos-owner-dialog{width:min(96vw,1160px);max-width:96vw;box-sizing:border-box}
+.pos-live-map-scroll{overflow:auto}.pos-live-map{position:relative;min-width:700px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:8px}
+.pos-live-map .pos-live-tile{position:absolute;box-sizing:border-box;padding:3px}
+.pos-live-tile{min-width:0;border:1px solid;border-radius:6px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;line-height:1.04;font-size:clamp(.69rem,1.35vw,.94rem);white-space:normal;overflow-wrap:anywhere}
+.pos-live-tile small{display:block;margin-top:.2rem}.pos-live-channel{display:grid;gap:.4rem;grid-template-columns:repeat(auto-fit,minmax(100px,1fr))}
+.pos-live-channel .pos-live-tile{min-height:3.2rem;padding:.4rem}
+body #app .pos-owner-dialog :is(button.pos-live-tile,.pos-live-legend span).pos-live-free{background:#1d4ed8!important;color:#fff!important;border-color:#1e40af!important;box-shadow:none!important}
+body #app .pos-owner-dialog :is(button.pos-live-tile,.pos-live-legend span).pos-live-pending{background:#b91c1c!important;color:#fff!important;border-color:#991b1b!important;box-shadow:none!important}
+body #app .pos-owner-dialog :is(button.pos-live-tile,.pos-live-legend span).pos-live-prep{background:#fbbf24!important;color:#422006!important;border-color:#b45309!important;box-shadow:none!important}
+body #app .pos-owner-dialog :is(button.pos-live-tile,.pos-live-legend span).pos-live-open{background:#15803d!important;color:#fff!important;border-color:#166534!important;box-shadow:none!important}
+body #app .pos-owner-dialog :is(button.pos-live-tile,.pos-live-legend span).pos-live-ready{background:#15803d!important;color:#fff!important;border-color:#166534!important;box-shadow:none!important}
+body #app .pos-owner-dialog :is(button.pos-live-tile,.pos-live-legend span).pos-live-unknown{background:#e5e7eb!important;color:#374151!important;border-color:#9ca3af!important;box-shadow:none!important}
+body #app .pos-owner-dialog button.pos-live-tile :is(strong,small,span){color:inherit!important}
+body #app .pos-owner-dialog button.pos-live-tile[aria-pressed=true]{outline:2px solid #111827!important;outline-offset:-3px!important}
+.pos-live-event-group h3{margin:.85rem 0 .35rem}.pos-live-event-group .pos-live-alert{color:#9a3412}
+
+/* Owner mobile v4: centered viewport, no horizontal scroll, compact live KPIs. */
+.pos-owner-dialog{position:fixed!important;inset:0!important;margin:auto!important;width:min(calc(100vw - 16px),1060px)!important;max-width:calc(100vw - 16px)!important;max-height:calc(100dvh - 22px)!important;box-sizing:border-box!important;padding:12px!important;overflow-y:auto;overflow-x:hidden;font-size:14px;overscroll-behavior:contain;color:#1e293b;background:#fff}
+.pos-owner-dialog,.pos-owner-dialog *{box-sizing:border-box}
+.pos-owner-dialog>button{float:right;min-height:36px;margin:0 0 5px 5px}
+.pos-live-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:5px 0 9px;clear:both}
+.pos-live-kpi{border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;padding:8px;min-width:0;color:#1e293b}
+.pos-live-kpi small{display:block;font-weight:600;font-size:11px;color:#475569;line-height:1.1}
+.pos-live-kpi strong{display:block;font-size:clamp(16px,5vw,25px);line-height:1.2;margin-top:3px;font-variant-numeric:tabular-nums;letter-spacing:-.4px}
+.pos-live-kpi em{display:block;font-size:10px;line-height:1.15;font-style:normal;color:#475569;margin-top:3px}
+.pos-live-kpi-highlight{background:#ecfdf5;border-color:#86d19c;color:#14532d}
+.pos-live-map-scroll{overflow:visible;width:100%;max-width:100%;margin:0 auto}
+.pos-live-map{position:relative;width:100%;min-width:0!important;max-width:100%;margin:0 auto;font-size:12px;padding:0}
+.pos-live-map .pos-live-tile{min-height:0!important;padding:1px!important;margin:0!important;overflow:hidden;border-radius:4px}
+.pos-live-tile{appearance:none;display:flex!important;min-width:0;justify-content:center;align-items:center;min-height:0;text-align:center;line-height:1.02;font-size:clamp(9px,2vw,13px);font-weight:600}
+.pos-live-tile[aria-pressed=true]{outline:2px solid #2563eb;outline-offset:-2px}
+.pos-live-tile small{font-size:.87em;margin-top:2px;font-weight:600}
+.pos-live-map .pos-live-tile strong{font-size:clamp(8px,2.1vw,12px);line-height:1.02}
+.pos-live-map .pos-live-tile small{font-size:clamp(7px,1.8vw,11px);line-height:1.02;margin-top:1px;white-space:nowrap}
+.pos-live-channel{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+.pos-live-channel .pos-live-tile{min-height:34px;line-height:1.13}
+.pos-live-status{margin:8px 0 4px;color:#475569;min-height:1em}
+.pos-live-actions{margin:5px 0;justify-content:center}
+.pos-live-actions button{min-height:34px;padding:5px 10px}
+.pos-owner-dialog h3{margin:8px 0 4px;font-size:14px;line-height:1.2}
+.pos-live-detail{border:1px solid #94a3b8;border-radius:7px;padding:9px;margin:9px 0;overflow-wrap:anywhere;background:#f8fafc}
+.pos-live-detail-line{display:flex;justify-content:space-between;gap:8px;align-items:flex-start;padding:5px 0;border-bottom:1px solid #e2e8f0;line-height:1.2}
+.pos-live-detail-line strong{flex-shrink:0}
+.pos-live-detail-line small{display:block;color:#475569;margin-top:3px}
+.pos-live-legend{display:flex;flex-wrap:wrap;gap:5px;justify-content:center;margin:6px 0;font-size:10px}
+.pos-live-legend span{border-radius:3px;border:1px solid currentColor;padding:2px 5px}
+.pos-live-compact-name{display:none}
+.pos-live-follow{min-width:0;max-width:100%;border:1px solid #bac7d9;border-radius:7px;padding:8px;margin-top:8px;background:#f4f7fc;overflow-wrap:anywhere;color:#172a60}
+.pos-live-follow>strong,.pos-live-follow>small{display:block;margin:3px 0;line-height:1.3}
+.pos-live-follow-line{font-size:12px;color:#334155;padding:3px 0;overflow-wrap:anywhere}
+.pos-live-follow-total{font-size:14px;color:#166534}
+.pos-live-follow .pos-live-detail-line>div{min-width:0;overflow-wrap:anywhere}
+@media(max-width:560px){.pos-owner-dialog{padding:8px!important}.pos-live-summary{gap:5px}.pos-live-kpi{padding:6px}.pos-live-full-name{display:none}.pos-live-compact-name{display:inline}.pos-live-map{aspect-ratio:1.65!important}.pos-live-map .pos-live-tile strong{font-size:clamp(8px,2.35vw,12px)}.pos-live-map .pos-live-tile small{font-size:clamp(7px,2vw,10px)}}
+
+:root{color-scheme:light;--nav:#172a60;--ink:#19283c}
+*,*::before,*::after{box-sizing:border-box} [hidden]{display:none!important}
+body{margin:0;background:#f3f6fb;color:var(--ink);font:14px system-ui,-apple-system,BlinkMacSystemFont,sans-serif;overflow-x:hidden}
+header{position:sticky;top:0;z-index:2;background:#172a60;color:#fff;padding:max(12px,env(safe-area-inset-top)) 12px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px}.brand{display:flex;align-items:center;gap:8px;min-width:0}.brand img{width:34px;height:34px;border-radius:9px}.brand h1{margin:0;font-size:19px;line-height:1.15}.brand small{display:block;color:#c9d8ff;font-size:11px;line-height:1.2}.header-link{color:#fff;text-decoration:none;padding:7px 9px;border:1px solid #8da0d7;border-radius:8px;font-size:12px;white-space:nowrap}
+main{max-width:1060px;margin:auto;padding:8px max(8px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left))}
+.card{background:white;padding:16px;border:1px solid #d8e0eb;border-radius:12px;margin:12px auto;max-width:460px;box-shadow:0 2px 12px #20375e10}.card h2{font-size:20px;margin:0 0 8px}.card p{line-height:1.45;color:#41536b;margin:8px 0 12px}.card label{display:block;font-weight:650;margin:12px 0 5px}
+input{display:block;width:100%;border:1px solid #a5b3c8;border-radius:8px;padding:12px;font-size:16px;background:#fff;color:#172a60}
+button,.action-link{font:inherit;cursor:pointer;border:1px solid #a5b3c8;border-radius:8px;padding:9px 12px;background:#fff;color:#172a60;min-height:40px}
+button:disabled{opacity:.55;cursor:default}.primary{background:#172a60;color:#fff;border-color:#172a60;font-weight:700;min-height:46px;width:100%;margin-top:14px}
+#message{min-height:20px;color:#9a3412;font-weight:600;line-height:1.4;margin-top:10px}
+#app .pos-owner-dialog{position:static!important;inset:auto!important;margin:0!important;width:100%!important;max-width:100%!important;max-height:none!important;padding:8px!important;overflow:visible!important;border-radius:12px;border:1px solid #d8e0eb}
+#ownerRoot{min-width:0;max-width:100%}
+#app .pos-live-map{overflow:hidden}
+#app .pos-live-actions button{flex:1;max-width:180px}
+#app .pos-live-event-group:last-child{padding-bottom:2px}
+footer{text-align:center;color:#52647e;font-size:11px;padding:12px 6px;line-height:1.4}
+footer button{font-size:12px;margin:4px;min-height:35px}
+.device-row{padding:10px 0;border-bottom:1px solid #dbe3ee;display:flex;align-items:start;justify-content:space-between;gap:8px}
+.device-row strong,.device-row small{display:block;overflow-wrap:anywhere}.device-row small{color:#52647e;margin:3px 0}.device-row button{flex:0 0 auto}
+@media(min-width:750px){main{padding:16px}.pos-live-channel{grid-template-columns:repeat(4,minmax(0,1fr))}}
+</style><script defer src="/mesas-en-vivo.js?v=20261228_1"></script></head>
+<body><header><div class="brand"><img src="/spanish-registro-180.png" alt=""><div><h1>Spanish en vivo</h1><small>Consulta privada · Solo lectura</small></div></div><a class="header-link" href="/mesas-en-vivo.html?administrar=1" id="manageLink">Dispositivos</a></header>
+<main>
+<div class="card" id="linkPanel" hidden><h2 id="formTitle">Vinculá este dispositivo</h2><p id="formDesc">Usá tu PIN de Auditoría una sola vez. La vinculación dura 30 días y solo habilita la vista de mesas. Instalá el acceso en el inicio del iPhone antes de vincularlo.</p>
+<form id="linkForm" novalidate autocomplete="off"><div id="labelField"><label for="deviceLabel">Nombre del dispositivo</label><input id="deviceLabel" maxlength="60" required autocomplete="off"></div><label for="pin">PIN actual de Auditoría</label><input id="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required><button class="primary" id="linkButton" type="submit">Vincular este dispositivo</button></form><div id="message" role="status" aria-live="polite"></div></div>
+<div id="loading" class="card" role="status">Abriendo Spanish en vivo…</div>
+<div id="app" hidden><div class="pos-owner-dialog"><div id="ownerRoot"></div></div><footer><span id="grantInfo"></span><br><button id="refresh" type="button">Actualizar</button><button id="unlink" type="button">Desvincular este dispositivo</button><br>Las cifras se actualizan con la conexión del POS.</footer></div>
+<div id="managePanel" class="card" hidden><h2>Dispositivos vinculados</h2><p>Podés revocar un dispositivo perdido o que ya no uses. Esto no cambia tu PIN ni tu acceso a Auditoría.</p><div id="deviceList"></div><div id="manageMessage" role="status"></div><button id="manageDone" class="primary" type="button">Cerrar gestión</button></div>
+<noscript>Necesitás habilitar JavaScript para utilizar este acceso privado.</noscript></main></body></html>
