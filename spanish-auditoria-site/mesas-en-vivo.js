@@ -110,6 +110,11 @@ function spanPOSLive(root, load) {
     if(index<=1)n.append(el('small','Tiempo desde la carga: '+ageText(row.age),index===0?'pos-live-alert':null));
     const flags=Array.isArray(row.flags)?row.flags:[];
     const markers=[flags.includes('SENT')?'Ya enviado':'',flags.includes('PAID_VOID')?'Después del cobro':''].filter(Boolean);
+    if(row.kind!=='CHANGE_TABLE'){
+      const printStatus=prefix=>flags.includes(prefix+'_PRINTED')?'impresión registrada':flags.includes(prefix+'_NO_PRINT')?'sin impresión registrada':'sin dato verificable';
+      n.append(el('small','Comanda de trabajo: '+printStatus('WORK'),flags.includes('WORK_PRINTED')?'pos-live-alert':null));
+      n.append(el('small','Comanda de cocina: '+printStatus('KITCHEN'),flags.includes('KITCHEN_PRINTED')?'pos-live-alert':null));
+    }
     if(markers.length)n.append(el('small',markers.join(' · '),'pos-live-alert'));
     if(Number.isSafeInteger(row.removed_cents))n.append(el('small','Importe retirado: '+exactMoney(row.removed_cents),'pos-live-alert'));
     if(row.kind!=='CHANGE_TABLE')n.append(el('small','Motivo: '+(row.reason||'no registrado')+(Number.isSafeInteger(row.id)?' · Registro POS #'+row.id:'')));
@@ -119,9 +124,9 @@ function spanPOSLive(root, load) {
     return n;
   }
   function events(d){
-    const wrap=el('div'),rows=Array.isArray(d?.events)?d.events:[],groups=[[],[],[],[],[]];
-    for(const r of rows)groups[group(r)].push(r);
-    const titles=['Bajas después de 10 minutos','Bajas hasta 10 minutos','Bajas sin tiempo registrado','Otras anulaciones','Cambios de mesa'];
+    const wrap=el('div'),rows=Array.isArray(d?.events)?d.events:[],groups=[[],[],[],[]];
+    for(const r of rows)if(r.kind!=='CHANGE_TABLE')groups[group(r)].push(r);
+    const titles=['Bajas después de 10 minutos','Bajas hasta 10 minutos','Bajas sin tiempo registrado','Otras anulaciones'];
     for(const [i,list] of groups.entries()){
       const section=el('section',null,'pos-live-event-group');
       section.append(el('h3',titles[i]+' ('+list.length+')'));
