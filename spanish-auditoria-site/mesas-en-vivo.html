@@ -87,10 +87,10 @@ footer button{font-size:12px;margin:4px;min-height:35px}
 .device-row{padding:10px 0;border-bottom:1px solid #dbe3ee;display:flex;align-items:start;justify-content:space-between;gap:8px}
 .device-row strong,.device-row small{display:block;overflow-wrap:anywhere}.device-row small{color:#52647e;margin:3px 0}.device-row button{flex:0 0 auto}
 @media(min-width:750px){main{padding:16px}.pos-live-channel{grid-template-columns:repeat(4,minmax(0,1fr))}}
-</style><script defer src="/mesas-en-vivo.js?v=20261229_comandas"></script></head>
-<body><header><div class="brand"><img src="/spanish-registro-180.png" alt=""><div><h1>Spanish en vivo</h1><small>Consulta privada · Solo lectura</small></div></div><a class="header-link" href="/mesas-en-vivo.html?administrar=1" id="manageLink">Dispositivos</a></header>
+</style><script defer src="/mesas-en-vivo.js?v=20261230_owner_void"></script></head>
+<body><header><div class="brand"><img src="/spanish-registro-180.png" alt=""><div><h1>Spanish en vivo</h1><small>Consulta privada · Anulación con autorización</small></div></div><a class="header-link" href="/mesas-en-vivo.html?administrar=1" id="manageLink">Dispositivos</a></header>
 <main>
-<div class="card" id="linkPanel" hidden><h2 id="formTitle">Vinculá este dispositivo</h2><p id="formDesc">Usá tu PIN de Auditoría una sola vez. La vinculación dura 30 días y solo habilita la vista de mesas. Instalá el acceso en el inicio del iPhone antes de vincularlo.</p>
+<div class="card" id="linkPanel" hidden><h2 id="formTitle">Vinculá este dispositivo</h2><p id="formDesc">Usá tu PIN de Auditoría una sola vez. La vinculación dura 30 días. Para anular, se requiere confirmar con tu PIN de Auditoría. Instalá el acceso en el inicio del iPhone antes de vincularlo.</p>
 <form id="linkForm" novalidate autocomplete="off"><div id="labelField"><label for="deviceLabel">Nombre del dispositivo</label><input id="deviceLabel" maxlength="60" required autocomplete="off"></div><label for="pin">PIN actual de Auditoría</label><input id="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required><button class="primary" id="linkButton" type="submit">Vincular este dispositivo</button></form><div id="message" role="status" aria-live="polite"></div></div>
 <div id="loading" class="card" role="status">Abriendo Spanish en vivo…</div>
 <div id="app" hidden><div class="pos-owner-dialog"><div id="ownerRoot"></div></div><footer><span id="grantInfo"></span><br><button id="refresh" type="button">Actualizar</button><button id="unlink" type="button">Desvincular este dispositivo</button><br>Las cifras se actualizan con la conexión del POS.</footer></div>
