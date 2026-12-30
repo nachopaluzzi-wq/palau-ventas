@@ -1,4 +1,4 @@
-function spanPOSLive(root, load) {
+function spanPOSLive(root, load, onVoid) {
   let last=null,pending=false,timer=null,generation=0,tab='open';
   const clock=new Intl.DateTimeFormat('es-AR',{timeZone:'America/Argentina/Buenos_Aires',dateStyle:'short',timeStyle:'medium'});
   const qty=new Intl.NumberFormat('es-AR',{maximumFractionDigits:4});
@@ -25,6 +25,9 @@ function spanPOSLive(root, load) {
     if(row?.total_cents!=null){box.append(el('strong','Total '+money(row.total_cents)),el('small',' · Pedido #'+row.id));
       if(Array.isArray(row.items)){for(const item of row.items){const line=el('div',null,'pos-live-detail-line'),desc=el('div',qty.format(item.qty)+' × '+item.name);if(item.garnish)desc.append(el('small',item.garnish));line.append(desc,el('strong',money(item.total_cents)));box.append(line);}}
       if(row.items_truncated)box.append(el('small','Detalle parcial. El total se conserva.'));
+      if(last?.live&&row.annul_allowed===true&&!row.items_truncated&&typeof onVoid==='function'&&/^[a-f0-9]{64}$/.test(row.revision||'')){
+        const cancel=el('button','Anular mesa');cancel.type='button';cancel.style.background='#b91c1c';cancel.style.color='white';cancel.style.marginTop='10px';cancel.onclick=()=>onVoid(row);box.append(cancel);
+      }
     }else if(row)box.append(el('p','Esperando el detalle del pedido.'));
     else box.append(el('p',last?.live?'Sin consumo cargado.':'Sin dato actualizado de consumo.'));
     return box;
@@ -161,7 +164,7 @@ function spanPOSLive(root, load) {
 }
 
 (()=>{'use strict';
-const U='https://pgtrdfukjkigvmsrcxlr.supabase.co/functions/v1/',API=U+'spanish-auditoria-pc-status/owner-device',LOGIN=U+'spanish-auditoria-login-public';
+const U='https://pgtrdfukjkigvmsrcxlr.supabase.co/functions/v1/',API=U+'spanish-auditoria-pc-status/owner-device',LOGIN=U+'spanish-auditoria-login-public',VOID=U+'spanish-auditoria-pc-status/owner-void';
 const man=new URLSearchParams(location.search).get('administrar')==='1';
 const $=id=>document.getElementById(id),enc=new TextEncoder(),MAX=30*86400000;
 const form=$('linkForm'),linkPanel=$('linkPanel'),loading=$('loading'),app=$('app'),root=$('ownerRoot'),managePanel=$('managePanel');
@@ -225,12 +228,62 @@ function showLink(message=''){
 async function loseGrant(message){
  grant=null;try{await eraseGrant()}catch{}showLink(message);
 }
+async function signVoid(action,id,row,reason,token){
+ if(!validGrant(grant))throw err(401,'unauthorized');
+ const ts=Date.now(),msg=['SPANISH-OWNER-VOID-V1',action,grant.id,id,ts,...(action==='enqueue'?[row.id,row.revision,row.total_cents,reason]:[])];
+ const signature=to64(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},grant.privateKey,enc.encode(JSON.stringify(msg))));
+ return post(VOID,{action,id,grant_id:grant.id,ts,signature,...(action==='enqueue'?{order_id:row.id,revision:row.revision,total_cents:row.total_cents,reason}:{})},token)
+}
+let voidDialog=null;
+function openVoid(row){
+ if(voidDialog?.open)return;
+ const d=document.createElement('dialog');voidDialog=d;d.style.cssText='width:min(92vw,430px);max-width:92vw;border:1px solid #cbd5e1;border-radius:12px;padding:16px;background:#fff;color:#172a60;box-shadow:0 16px 50px #0005';
+ const e=(tag,txt)=>{const n=document.createElement(tag);n.textContent=txt||'';return n};
+ const title=e('h2','Anular '+row.table);title.style.marginTop='0';
+ const total=e('strong',new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS'}).format(row.total_cents/100)+' · Pedido #'+row.id);
+ const details=e('p','Esta anulación libera la mesa y conserva el registro. No se puede anular si tiene un cobro o si cambió el pedido.');
+ const reason=e('input');reason.placeholder='Motivo obligatorio';reason.maxLength=120;reason.autocomplete='off';
+ const pin=e('input');pin.type='password';pin.inputMode='numeric';pin.maxLength=4;pin.autocomplete='off';
+ const status=e('p','');status.setAttribute('role','status');status.style.cssText='font-size:14px;font-weight:650;min-height:20px';
+ const cancel=e('button','Volver'),ok=e('button','Confirmar anulación');cancel.type=ok.type='button';ok.style.cssText='background:#b91c1c;color:white;border-color:#b91c1c;margin-left:8px';
+ const actions=e('div');actions.style.cssText='display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap';actions.append(cancel,ok);
+ d.append(title,total,details,e('label','Motivo'),reason,e('label','Tu PIN de Auditoría (no el PIN de Caja)'),pin,status,actions);
+ document.body.append(d);d.showModal();
+ let submitting=false;const close=()=>{d.close();d.remove();voidDialog=null};
+ cancel.onclick=()=>{if(!submitting)close()};d.addEventListener('cancel',ev=>{if(submitting)ev.preventDefault();else{d.remove();voidDialog=null}});
+ const label={APPLIED:'Mesa anulada. Quedó registrada en Auditoría.',ALREADY_APPLIED:'Mesa anulada. Quedó registrada en Auditoría.',ORDER_CHANGED:'La mesa cambió. Actualizá y verificá la cuenta.',PAYMENTS_PRESENT:'La mesa ya tiene cobros. No se anuló.',NO_ADMIN:'El POS no pudo identificar al administrador.',EXPIRED:'La autorización venció. No se anuló.',ORDER_NOT_OPEN:'El pedido ya no está abierto.',INVALID:'La operación no pudo validarse.'};
+ ok.onclick=async()=>{
+  if(submitting)return;const why=reason.value.trim(),p=pin.value;pin.value='';
+  if(!why||!(/^\d{4}$/).test(p)){status.textContent='Ingresá el motivo y tu PIN de Auditoría.';return}
+  submitting=true;ok.disabled=cancel.disabled=reason.disabled=pin.disabled=true;status.textContent='Verificando autorización…';let token=null, id=null, accepted=false, terminal=false;
+  try{
+   token=await pinLogin(p);id=crypto.randomUUID();
+   try{const r=await signVoid('enqueue',id,row,why,token);accepted=!!r.command;}
+   catch(err){if(err.status===401||err.status===409||err.status===400){status.textContent=err.status===401?'No autorizado. Revisá tu PIN.':(err.message==='pc_offline'?'La PC no responde; no se envió la anulación.':'El pedido cambió o ya hay una solicitud; actualizá la mesa.');terminal=true;return;} }
+   finally{await adminEnd(token);token=null;}
+   status.textContent=accepted?'Autorizada. Esperando confirmación del POS…':'Comprobando si se recibió la solicitud…';
+   const until=Date.now()+105000;
+   while(Date.now()<until){
+    try{
+     const r=await signVoid('status',id);
+     if(r.command&&['DONE','REJECTED','EXPIRED'].includes(r.command.status)){
+      status.textContent=label[r.command.result]||'El POS rechazó la operación.';terminal=true;panel?.refresh();return;
+     }
+    }catch(err){if(err.status===404&&!accepted){terminal=true;status.textContent='No se recibió la solicitud. Actualizá la cuenta antes de reintentar.';return}}
+    await new Promise(r=>setTimeout(r,2300));
+   }
+   status.textContent='No se pudo confirmar la respuesta del POS. Actualizá el mapa y verificá Auditoría antes de volver a anular.';
+  }catch(err){status.textContent=err.status===401?'PIN de Auditoría incorrecto.':'No se pudo autorizar. Revisá la conexión.';terminal=true;}
+  finally{if(token)await adminEnd(token);submitting=false;cancel.disabled=false;cancel.textContent='Cerrar';ok.disabled=true;panel?.refresh();}
+ };
+}
+
 function begin(g){
  grant=g;loading.hidden=true;linkPanel.hidden=true;managePanel.hidden=true;app.hidden=document.hidden;
  $('grantInfo').textContent='Dispositivo vinculado hasta '+new Intl.DateTimeFormat('es-AR',{dateStyle:'medium'}).format(new Date(g.expires_at));
  panel?.stop();panel=spanPOSLive(root,async()=>{
   try{return await signed('snapshot')}catch(e){if(e.status===401)await loseGrant('La vinculación venció o fue revocada. Usá tu PIN para volver a vincularlo.');else if(e.message==='clock')$('grantInfo').textContent=errorText(e);throw e}
- });panel.start()
+ },openVoid);panel.start()
 }
 async function finishManage(){
  const token=admin;admin=null;if(adminTimer)clearTimeout(adminTimer);adminTimer=null;$('deviceList').replaceChildren();managePanel.hidden=true;await adminEnd(token);showLink('Gestión cerrada.');
