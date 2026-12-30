@@ -26,7 +26,7 @@ function spanPOSLive(root, load, onVoid) {
       if(Array.isArray(row.items)){for(const item of row.items){const line=el('div',null,'pos-live-detail-line'),desc=el('div',qty.format(item.qty)+' × '+item.name);if(item.garnish)desc.append(el('small',item.garnish));line.append(desc,el('strong',money(item.total_cents)));box.append(line);}}
       if(row.items_truncated)box.append(el('small','Detalle parcial. El total se conserva.'));
       if(last?.live&&row.annul_allowed===true&&!row.items_truncated&&typeof onVoid==='function'&&/^[a-f0-9]{64}$/.test(row.revision||'')){
-        const cancel=el('button','Anular mesa');cancel.type='button';cancel.style.background='#b91c1c';cancel.style.color='white';cancel.style.marginTop='10px';cancel.onclick=()=>onVoid(row);box.append(cancel);
+        const cancel=el('button','Anular mesa');cancel.type='button';cancel.style.background='#b91c1c';cancel.style.color='white';cancel.style.marginTop='10px';cancel.onclick=()=>onVoid(row,last?.void_without_pin===true);box.append(cancel);
       }
     }else if(row)box.append(el('p','Esperando el detalle del pedido.'));
     else box.append(el('p',last?.live?'Sin consumo cargado.':'Sin dato actualizado de consumo.'));
@@ -235,7 +235,7 @@ async function signVoid(action,id,row,reason,token){
  return post(VOID,{action,id,grant_id:grant.id,ts,signature,...(action==='enqueue'?{order_id:row.id,revision:row.revision,total_cents:row.total_cents,reason}:{})},token)
 }
 let voidDialog=null;
-function openVoid(row){
+function openVoid(row,noPin=false){
  if(voidDialog?.open)return;
  const d=document.createElement('dialog');voidDialog=d;d.style.cssText='width:min(92vw,430px);max-width:92vw;border:1px solid #cbd5e1;border-radius:12px;padding:16px;background:#fff;color:#172a60;box-shadow:0 16px 50px #0005';
  const e=(tag,txt)=>{const n=document.createElement(tag);n.textContent=txt||'';return n};
@@ -247,19 +247,19 @@ function openVoid(row){
  const status=e('p','');status.setAttribute('role','status');status.style.cssText='font-size:14px;font-weight:650;min-height:20px';
  const cancel=e('button','Volver'),ok=e('button','Confirmar anulación');cancel.type=ok.type='button';ok.style.cssText='background:#b91c1c;color:white;border-color:#b91c1c;margin-left:8px';
  const actions=e('div');actions.style.cssText='display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap';actions.append(cancel,ok);
- d.append(title,total,details,e('label','Motivo'),reason,e('label','Tu PIN de Auditoría (no el PIN de Caja)'),pin,status,actions);
+ d.append(title,total,details,e('label','Motivo'),reason);if(!noPin)d.append(e('label','Tu PIN de Auditoría (no el PIN de Caja)'),pin);else d.append(e('p','Autorización: tu iPhone vinculado como administrador.'));d.append(status,actions);
  document.body.append(d);d.showModal();
  let submitting=false;const close=()=>{d.close();d.remove();voidDialog=null};
  cancel.onclick=()=>{if(!submitting)close()};d.addEventListener('cancel',ev=>{if(submitting)ev.preventDefault();else{d.remove();voidDialog=null}});
  const label={APPLIED:'Mesa anulada. Quedó registrada en Auditoría.',ALREADY_APPLIED:'Mesa anulada. Quedó registrada en Auditoría.',ORDER_CHANGED:'La mesa cambió. Actualizá y verificá la cuenta.',PAYMENTS_PRESENT:'La mesa ya tiene cobros. No se anuló.',NO_ADMIN:'El POS no pudo identificar al administrador.',EXPIRED:'La autorización venció. No se anuló.',ORDER_NOT_OPEN:'El pedido ya no está abierto.',INVALID:'La operación no pudo validarse.'};
  ok.onclick=async()=>{
   if(submitting)return;const why=reason.value.trim(),p=pin.value;pin.value='';
-  if(!why||!(/^\d{4}$/).test(p)){status.textContent='Ingresá el motivo y tu PIN de Auditoría.';return}
+  if(!why||(!noPin&&!(/^\d{4}$/).test(p))){status.textContent=noPin?'Ingresá el motivo.':'Ingresá el motivo y tu PIN de Auditoría.';return}
   submitting=true;ok.disabled=cancel.disabled=reason.disabled=pin.disabled=true;status.textContent='Verificando autorización…';let token=null, id=null, accepted=false, terminal=false;
   try{
-   token=await pinLogin(p);id=crypto.randomUUID();
+   if(!noPin)token=await pinLogin(p);id=crypto.randomUUID();
    try{const r=await signVoid('enqueue',id,row,why,token);accepted=!!r.command;}
-   catch(err){if(err.status===401||err.status===409||err.status===400){status.textContent=err.status===401?'No autorizado. Revisá tu PIN.':(err.message==='pc_offline'?'La PC no responde; no se envió la anulación.':'El pedido cambió o ya hay una solicitud; actualizá la mesa.');terminal=true;return;} }
+   catch(err){if(err.status===401||err.status===409||err.status===400){status.textContent=err.status===401?'No autorizado. Actualizá tu acceso privado.':(err.message==='pc_offline'?'La PC no responde; no se envió la anulación.':'El pedido cambió o ya hay una solicitud; actualizá la mesa.');terminal=true;return;} }
    finally{await adminEnd(token);token=null;}
    status.textContent=accepted?'Autorizada. Esperando confirmación del POS…':'Comprobando si se recibió la solicitud…';
    const until=Date.now()+105000;
